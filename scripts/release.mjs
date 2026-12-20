@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { build } from "rolldown";
+import { kitPack } from "./kit-pack.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(readFileSync(path.join(root, "manifest.json"), "utf8"));
@@ -18,13 +19,16 @@ const file = path.join(root, "dist", `${manifest.id}-${manifest.version}.mjs`);
 const sh = (cmd, ...args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8" }).trim();
 
 mkdirSync(path.dirname(file), { recursive: true });
+// The video maker goes into the plugin's one file: its scenes, and what to fetch to run them.
+const pack = kitPack();
 await build({
   input: path.join(root, "src", "index.ts"),
   platform: "node",
   logLevel: "silent",
+  transform: { define: { __KIT_PACK__: JSON.stringify(pack) } },
   output: { file, format: "esm" },
 });
-console.log(`Built ${path.relative(root, file)}`);
+console.log(`Built ${path.relative(root, file)} with video maker ${pack.version}`);
 if (process.argv[2] !== "release") process.exit(0);
 
 if (sh("git", "status", "--porcelain")) throw new Error("Commit or drop your changes first.");
@@ -37,7 +41,19 @@ if (sh("git", "tag", "--list", tag) || sh("git", "ls-remote", "--tags", "origin"
 execFileSync("pnpm", ["test"], { cwd: root, stdio: "inherit" });
 execFileSync(
   "gh",
-  ["release", "create", tag, file, "manifest.json", "--title", `${manifest.name} ${manifest.version}`, "--notes", ""],
+  [
+    "release",
+    "create",
+    tag,
+    file,
+    "manifest.json",
+    "--title",
+    `${manifest.name} ${manifest.version}`,
+    "--notes",
+    "",
+  ],
   { cwd: root, stdio: "inherit" },
 );
-console.log(`✓ Released ${manifest.id} ${manifest.version}: name it in HeyAnurAI/plugin-feed's plugins.json.`);
+console.log(
+  `✓ Released ${manifest.id} ${manifest.version}: name it in HeyAnurAI/plugin-feed's plugins.json.`,
+);

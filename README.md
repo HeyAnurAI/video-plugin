@@ -5,7 +5,7 @@ Generates a short video that explains the page in front: its idea, its parts and
 Built against `@anur/plugin-api` (HeyAnurAI/plugin-api); Anur installs it from its signed feed.
 
 - `src/`: the plugin. It asks the agent for a script, voices it, and hands it to the kit.
-- `kit/`: the video maker (Remotion scenes), its own npm package. `node kit/install.mjs` puts it where the plugin looks, `~/Library/Application Support/Anur Desktop/video-kit`. A customer's Mac has no way to get it yet.
+- `kit/`: the video maker (Remotion scenes and the script that draws them), its own npm package. Nothing of it ships with Anur: the plugin's file carries the scenes' page and the render script, and on a Mac the plugin fetches what runs them (the renderer from npm, each file checked against the hash npm published, and the renderer's browser) into its own folder, `<Anur's data>/plugins/video/kit`, about 500 MB. Anur removes that folder with the plugin. `npm ci` in `kit/` is only for building the page (`pnpm build` does it) and trying scenes (`npm run sample`).
 - `pnpm test`: typecheck and tests
 - `pnpm release`: tests, builds `dist/<id>-<version>.mjs`, and makes the GitHub release `v<version>` from a clean, pushed main
 

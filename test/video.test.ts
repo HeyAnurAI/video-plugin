@@ -424,6 +424,43 @@ describe("the video plugin's panel", () => {
     expect(asked.length).toBeLessThan(scriptPrompt({ page: "p", text: DOC, seconds: 15 }).length);
   });
 
+  it("gets the video maker ready first, shows how far it is, and offers another try if it fails", async () => {
+    const h = host();
+    let fail = true;
+    let step: (done: number) => void = () => undefined;
+    let finish: () => void = () => undefined;
+    const n = needs({
+      kitReady: () => Promise.resolve(false),
+      setUp: (onProgress) => {
+        step = onProgress;
+        return new Promise<void>((resolve, reject) => {
+          finish = () => (fail ? reject(new Error("no network")) : resolve());
+        });
+      },
+    });
+    const p = activate(h.ctx, { needs: n, base: temp("anur-movies-") });
+    await vi.waitFor(() => {
+      expect(h.texts()).toContain("Getting the video maker ready: 0%");
+    });
+    expect(h.buttons()).not.toContain("Generate video");
+    step(0.4);
+    expect(h.texts()).toContain("Getting the video maker ready: 40%");
+    finish();
+    await vi.waitFor(() => {
+      expect(h.texts()).toContain("The video maker couldn't be set up: no network");
+    });
+    expect(h.buttons()).toEqual(["Try again"]);
+    fail = false;
+    const again = p.actions?.setup?.();
+    await vi.waitFor(() => {
+      expect(h.texts()).toContain("Getting the video maker ready: 0%");
+    });
+    finish();
+    await again;
+    expect(h.buttons()).toContain("Generate video");
+    expect(h.texts().join(" ")).not.toMatch(/video maker/);
+  });
+
   it("asks again once for a deck of cards, and takes the second as it comes", async () => {
     const h = host();
     const base = temp("anur-movies-");
