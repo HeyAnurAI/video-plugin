@@ -6,7 +6,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { kitPackages } from "./kit-packages.mjs";
@@ -14,9 +14,17 @@ import { kitPackages } from "./kit-packages.mjs";
 const kit = path.resolve(import.meta.dirname, "..", "kit");
 const packed = (file) => gzipSync(readFileSync(file), { level: 9 }).toString("base64");
 
+/** The kit's packages as its lock names them: `npm ci` when they're missing or older than the lock. */
+function installKit() {
+  const installed = path.join(kit, "node_modules", ".package-lock.json");
+  const lock = path.join(kit, "package-lock.json");
+  if (existsSync(installed) && statSync(installed).mtimeMs >= statSync(lock).mtimeMs) return;
+  console.log("Installing the video maker's packages (npm ci in kit/)…");
+  execFileSync("npm", ["ci", "--no-audit", "--no-fund"], { cwd: kit, stdio: "inherit" });
+}
+
 export function kitPack() {
-  if (!existsSync(path.join(kit, "node_modules", "@remotion", "bundler")))
-    throw new Error("The kit's packages aren't installed: run `npm ci` in kit/ first.");
+  installKit();
   execFileSync("node", ["bundle.mjs"], { cwd: kit, stdio: ["ignore", "ignore", "inherit"] });
   const lock = path.join(kit, "package-lock.json");
   const pack = {
