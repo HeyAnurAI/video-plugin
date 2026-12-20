@@ -20,8 +20,9 @@ import {
   type Timeline,
 } from "./narration.ts";
 import { estimateTokens, fixPrompt, readAnswer, scriptPrompt, type SceneFix } from "./propose.ts";
-import { kitMissing, renderWithKit } from "./render.ts";
+import { renderWithKit } from "./render.ts";
 import { registerKinds } from "./scenes.ts";
+import { kitReady, setUpKit } from "./setup.ts";
 import { checkScript, mostlyCards, type Script } from "./script.ts";
 import {
   beside,
@@ -65,8 +66,10 @@ export type Needs = {
   propose(input: ProposeInput): Promise<unknown>;
   /** Writes the MP4 at `out`. */
   render(job: RenderJob): Promise<void>;
-  /** Why a video can't be drawn here, as a sentence; null when it can. */
-  renderReady?(): Promise<string | null>;
+  /** Whether the video maker is on this Mac, whole. Left out, it is taken to be. */
+  kitReady?(): Promise<boolean>;
+  /** Puts the video maker on this Mac, saying how far it is from 0 to 1. */
+  setUp?(onProgress: (done: number) => void, signal: AbortSignal): Promise<void>;
 };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -90,7 +93,8 @@ export function needsFrom(ctx: PluginContext): Needs {
       return readAnswer(answer);
     },
     render: renderWithKit(),
-    renderReady: () => kitMissing(),
+    kitReady: () => kitReady(),
+    setUp: (onProgress, signal) => setUpKit({ onProgress, signal }),
   };
 }
 
@@ -127,6 +131,10 @@ export function activate(
   let notes: string[] = [];
   let made: Made[] = [];
   let job: AbortController | null = null;
+  /** The video maker on this Mac: there, on its way (0 to 1), or why it isn't. */
+  let kit: { at: "ready" } | { at: "coming"; done: number } | { at: "failed"; why: string } =
+    needs.setUp ? { at: "coming", done: 0 } : { at: "ready" };
+  const settingUp = new AbortController();
   /** The page in front's size in characters, read once per page, for the token estimate. */
   let size: { path: string; chars: number } | null = null;
 
@@ -137,6 +145,9 @@ export function activate(
     if (!needs.render) out.push("Anur can't draw videos here yet.");
     if (narrationOn() && (!needs.speak || !needs.voiceReady))
       out.push("Anur's voice isn't here yet. Turn Narration off for a silent video.");
+    if (kit.at === "coming")
+      out.push(`Getting the video maker ready: ${String(Math.round(kit.done * 100))}%`);
+    if (kit.at === "failed") out.push(`The video maker couldn't be set up: ${kit.why}`);
     return out;
   };
 
@@ -237,6 +248,9 @@ export function activate(
       { type: "agent", key: "model" },
       { type: "setting", key: "style" },
       ...cant.map((c): PanelPiece => ({ type: "text", value: c })),
+      ...(kit.at === "failed"
+        ? [{ type: "buttons" as const, buttons: [{ action: "setup", label: "Try again" }] }]
+        : []),
       ...(page && cant.length === 0
         ? [
             {
@@ -261,6 +275,32 @@ export function activate(
     );
     if (chars === null || ctx.page()?.path !== page.path) return;
     size = { path: page.path, chars };
+    if (view.at === "ready") draw();
+  }
+
+  /** Gets the video maker onto this Mac when it isn't, showing how far it is. */
+  async function setUp() {
+    const put = needs.setUp;
+    if (!put) return;
+    if (await needs.kitReady?.().catch(() => false)) {
+      kit = { at: "ready" };
+      draw();
+      return;
+    }
+    kit = { at: "coming", done: 0 };
+    draw();
+    try {
+      await put((done) => {
+        // Drawn again only when the number shown changes.
+        if (kit.at !== "coming" || Math.round(done * 100) === Math.round(kit.done * 100)) return;
+        kit = { at: "coming", done };
+        if (view.at === "ready") draw();
+      }, settingUp.signal);
+      kit = { at: "ready" };
+    } catch (e) {
+      if (settingUp.signal.aborted) return;
+      kit = { at: "failed", why: cut(e instanceof Error ? e.message : String(e), 200) };
+    }
     if (view.at === "ready") draw();
   }
 
@@ -350,8 +390,7 @@ export function activate(
         throw new Said("Anur's voice is off. Turn it on, or turn Narration off.");
       const render = needs.render;
       if (!render) throw new Said("Anur can't draw videos here yet.");
-      const cant = await needs.renderReady?.();
-      if (cant) throw new Said(cant);
+      if (kit.at !== "ready") throw new Said("The video maker isn't ready yet.");
       show();
       const seconds = Number(ctx.setting<string>("length")) || 15;
       const script = "script" in from ? from.script : await propose(from.page, seconds, signal);
@@ -458,6 +497,7 @@ export function activate(
     void measure();
   });
   void refresh();
+  void setUp();
 
   return {
     actions: {
@@ -491,6 +531,10 @@ export function activate(
         draw();
         return Promise.resolve(undefined);
       },
+      setup: async () => {
+        if (kit.at === "failed") await setUp();
+        return undefined;
+      },
       new: () => {
         if (view.at !== "done" || job) return Promise.resolve(undefined);
         view = { at: "ready" };
@@ -518,6 +562,7 @@ export function activate(
     },
     stop: () => {
       job?.abort();
+      settingUp.abort();
       stopPage();
     },
   };
