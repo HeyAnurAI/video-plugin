@@ -38,12 +38,16 @@ export function newVideoPath(folder: string, page: string, now = new Date()): st
 export const beside = (mp4: string, ext: ".json" | ".vtt") => mp4.replace(/\.mp4$/, ext);
 
 const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+/** A length as people say it: "48 s", "2 min 17 s", "3 min". */
 export const clock = (s: number) => {
   const r = Math.round(s);
-  return `${String(Math.floor(r / 60))}:${pad(r % 60)}`;
+  const min = Math.floor(r / 60);
+  const sec = r % 60;
+  if (!min) return `${String(sec)} s`;
+  return sec ? `${String(min)} min ${String(sec)} s` : `${String(min)} min`;
 };
 
-export type Made = { file: string; label: string; detail: string };
+export type Made = { file: string; label: string; detail: string; seconds: number | null };
 
 /** The videos made in a folder, newest first; a missing folder has none. */
 export async function madeBefore(folder: string): Promise<Made[]> {
@@ -64,7 +68,12 @@ export async function madeBefore(folder: string): Promise<Made[]> {
             .replace(/\.mp4$/, "");
           return {
             at: mtimeMs,
-            row: { file, label, detail: seconds === null ? day : `${clock(seconds)} · ${day}` },
+            row: {
+              file,
+              label,
+              detail: seconds === null ? day : `${clock(seconds)} · ${day}`,
+              seconds,
+            },
           };
         } catch {
           return null; // Gone since the folder was read.

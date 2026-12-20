@@ -26,6 +26,7 @@ import { kitReady, setUpKit } from "./setup.ts";
 import { checkScript, mostlyCards, type Script } from "./script.ts";
 import {
   beside,
+  clock,
   defaultBase,
   madeBefore,
   newVideoPath,
@@ -46,6 +47,8 @@ export type ProposeInput = {
   problems?: string[];
   /** Asked for some scenes only, when nothing else in its script was wrong. */
   fix?: SceneFix;
+  /** Hears what each answer took in tokens, when the agent says. */
+  tokens?: (count: number) => void;
 };
 export type RenderJob = {
   script: Script;
@@ -87,6 +90,7 @@ export function needsFrom(ctx: PluginContext): Needs {
       const answer = await ctx.ask(input.fix ? fixPrompt(input.fix) : scriptPrompt(input), {
         timeoutMs: ASK_MS,
         ...(input.pick ? { pick: input.pick } : {}),
+        ...(input.tokens ? { tokens: input.tokens } : {}),
       });
       if (answer === null)
         throw new Error("your agent didn't answer. Check it's connected, then try again.");
@@ -108,7 +112,8 @@ type View =
       voiced: [number, number];
       drawn: number;
     }
-  | { at: "done"; file: string; page: string; title: string };
+  /** `used`: the tokens its script took, known only for a video just made. */
+  | { at: "done"; file: string; page: string; title: string; used?: number };
 
 /** A sentence to show the person, not a fault. */
 class Said extends Error {}
@@ -125,7 +130,7 @@ export const UNDO_MS = 8000;
 
 export function activate(
   ctx: PluginContext,
-  opts: { needs?: Partial<Needs>; base?: string } = {},
+  opts: { needs?: Partial<Needs>; base?: string; undoMs?: number } = {},
 ): PluginInstance {
   const needs = opts.needs ?? needsFrom(ctx);
   registerKinds();
@@ -165,6 +170,15 @@ export function activate(
           { type: "buttons", buttons: [{ action: "undo", label: "Undo" }] },
         ]
       : [];
+  /** Under a video: how long it is, and what its script took when it was just made. */
+  const aboutDone = (v: Extract<View, { at: "done" }>): PanelPiece[] => {
+    const seconds = made.find((m) => m.file === v.file)?.seconds ?? null;
+    const words = [
+      ...(seconds === null ? [] : [clock(seconds)]),
+      ...(v.used ? [`${v.used.toLocaleString("en-US")} tokens`] : []),
+    ];
+    return words.length ? [{ type: "text", value: words.join(" · "), quiet: true }] : [];
+  };
   const list = (): PanelPiece[] => {
     const rows = made
       .filter((m) => m.file.length <= 400 && !deleting?.files.includes(m.file))
@@ -241,6 +255,7 @@ export function activate(
         ...noteRows(),
         ...deletedRows(),
         { type: "media", kind: "video", file: view.file, label: cut(view.title, 80) },
+        ...aboutDone(view),
         {
           type: "buttons",
           buttons: [
@@ -262,7 +277,7 @@ export function activate(
     // The page is named on the page itself; the panel says only what a video of it costs.
     const tokens =
       page && size?.path === page.path
-        ? `About ${estimateTokens(size.chars, seconds).toLocaleString("en-US")} tokens`
+        ? `~${estimateTokens(size.chars, seconds).toLocaleString("en-US")} tokens`
         : null;
     pieces.push(
       ...noteRows(),
@@ -281,8 +296,8 @@ export function activate(
             {
               type: "buttons" as const,
               buttons: [{ action: "make", label: "Generate video", primary: true }],
+              ...(tokens ? { note: tokens } : {}),
             },
-            ...(tokens ? [{ type: "text" as const, value: tokens }] : []),
           ]
         : []),
       ...list(),
@@ -359,7 +374,12 @@ export function activate(
   }
 
   /** The agent's script, asked again once with what was wrong. */
-  async function propose(page: PluginPage, seconds: number, signal: AbortSignal): Promise<Script> {
+  async function propose(
+    page: PluginPage,
+    seconds: number,
+    signal: AbortSignal,
+    tokens: (count: number) => void,
+  ): Promise<Script> {
     const ask = needs.propose;
     if (!ask) throw new Said("Anur can't ask your agent for a script here yet.");
     const text = await page.read();
@@ -371,6 +391,7 @@ export function activate(
       seconds,
       ...(style ? { style } : {}),
       ...(pick ? { pick } : {}),
+      tokens,
     };
     // Asking again costs as long as asking: text a little too long is cut to fit instead.
     const first = await ask(input);
@@ -441,7 +462,14 @@ export function activate(
       if (kit.at !== "ready") throw new Said("The video maker isn't ready yet.");
       show();
       const seconds = Number(ctx.setting<string>("length")) || 15;
-      const script = "script" in from ? from.script : await propose(from.page, seconds, signal);
+      // Every answer counts, a script asked again too.
+      let used = 0;
+      const script =
+        "script" in from
+          ? from.script
+          : await propose(from.page, seconds, signal, (n) => {
+              used += n;
+            });
       stopped();
 
       let lengths: number[][] | undefined;
@@ -506,7 +534,14 @@ export function activate(
       await rename(files.json, `${stem}.json`);
       await rename(files.vtt, `${stem}.vtt`);
       await rename(files.mp4, `${stem}.mp4`);
-      if (mine()) view = { at: "done", file: `${stem}.mp4`, page: pageLabel, title: script.title };
+      if (mine())
+        view = {
+          at: "done",
+          file: `${stem}.mp4`,
+          page: pageLabel,
+          title: script.title,
+          ...(used > 0 ? { used } : {}),
+        };
     } catch (e) {
       if (mine() && !signal.aborted) {
         view = before.at === "done" ? before : { at: "ready" };
@@ -611,7 +646,7 @@ export function activate(
         await trashDeleted();
         deleting = {
           files: [mp4, beside(mp4, ".json"), beside(mp4, ".vtt")],
-          timer: setTimeout(() => void trashDeleted(), UNDO_MS),
+          timer: setTimeout(() => void trashDeleted(), opts.undoMs ?? UNDO_MS),
         };
         if (view.at === "done" && view.file === mp4) {
           view = { at: "ready" };

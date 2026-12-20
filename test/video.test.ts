@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PanelPieces, type PanelPiece, type PluginContext } from "@anur/plugin-api";
@@ -206,8 +206,8 @@ describe("video store", () => {
     }
     const rows = await madeBefore(dir);
     expect(rows.map((r) => [r.label, r.detail])).toEqual([
-      ["Launch Week", "0:15 · Dec 17"],
-      ["Pricing Notes", "1:02 · Dec 12"],
+      ["Launch Week", "15 s · Dec 17"],
+      ["Pricing Notes", "1 min 2 s · Dec 12"],
     ]);
     expect(await madeBefore(path.join(dir, "gone"))).toEqual([]);
   });
@@ -267,7 +267,8 @@ function needs(over: Partial<Needs> = {}): Needs & { proposals: unknown[] } {
     voiceReady: () => Promise.resolve(true),
     speak: () => Promise.resolve(wav(1)),
     propose: (input) => {
-      proposals.push(input);
+      // What was asked; the token count is the plugin's own ear, not part of the question.
+      proposals.push({ ...input, tokens: undefined });
       return Promise.resolve(script());
     },
     render: async (job) => {
@@ -346,10 +347,11 @@ describe("the video plugin's panel", () => {
     await vi.waitFor(() => {
       expect(h.buttons()).toEqual(["Generate video"]);
     });
-    // The page is named on the page itself: the panel says only what a video of it costs.
+    // The page is named on the page itself: the panel says only what a video of it costs, beside the button.
     await vi.waitFor(() => {
-      expect(h.texts()).toEqual(["About 2,000 tokens"]);
+      expect(h.last().find((x) => x.type === "buttons")).toMatchObject({ note: "~4,000 tokens" });
     });
+    expect(h.texts()).toEqual([]);
     await p.actions?.make?.();
     await vi.waitFor(() => {
       expect(h.has("media")).toBe(true);
@@ -364,7 +366,7 @@ describe("the video plugin's panel", () => {
       "Onboarding Plan.mp4",
       "Onboarding Plan.vtt",
     ]);
-    expect(h.buttons()).toEqual(["Show in Finder", "Generate again", "New video"]);
+    expect(h.buttons()).toEqual(["Show in Finder", "Generate again", "Delete video", "New video"]);
     const media = h.last().find((x) => x.type === "media");
     await p.actions?.reveal?.();
     expect(h.runs).toEqual([["open", "-R", media?.type === "media" ? media.file : ""]]);
@@ -549,14 +551,14 @@ describe("the video plugin's panel", () => {
     const list = h.last().find((x) => x.type === "list");
     const row = list?.type === "list" ? list.rows[0]?.id : undefined;
     await p.actions?.open?.(row);
-    // The opened video shows with no title: its row in the list names it.
-    expect(h.texts()).toEqual([]);
+    // The opened video shows with no title, its row in the list names it: under it only its length.
+    expect(h.texts()).toEqual(["8 s"]);
     expect(h.last().find((x) => x.type === "media")).toMatchObject({
       file: row,
       label: "The first five minutes",
     });
     // New video goes back to the options for the page in front, the list still under them.
-    expect(h.buttons()).toEqual(["Show in Finder", "Generate again", "New video"]);
+    expect(h.buttons()).toEqual(["Show in Finder", "Generate again", "Delete video", "New video"]);
     await p.actions?.new?.();
     expect(h.buttons()).toEqual(["Generate video"]);
     expect(h.has("media")).toBe(false);
@@ -565,6 +567,78 @@ describe("the video plugin's panel", () => {
 });
 
 const PICK = JSON.stringify({ agent: "claude-code", picks: [{ id: "model", value: "opus" }] });
+
+describe("deleting a video", () => {
+  it("takes it off the list at once, and to the Trash with its files once Undo's time is up", async () => {
+    const h = host();
+    const trashed: string[] = [];
+    (h.ctx as { trash: (f: string) => Promise<void> }).trash = (f) => {
+      trashed.push(path.basename(f));
+      rmSync(f);
+      return Promise.resolve();
+    };
+    const base = temp("anur-video-delete-");
+    const p = activate(h.ctx, { needs: needs(), base, undoMs: 50 });
+    await p.actions?.make?.();
+    await vi.waitFor(() => {
+      expect(h.has("media")).toBe(true);
+    });
+    const list = () => h.last().find((x) => x.type === "list");
+    await vi.waitFor(() => {
+      expect(list()).toMatchObject({ remove: { action: "delete", label: "Delete video" } });
+    });
+    const shown = h.last().find((x) => x.type === "media");
+    const file = shown?.type === "media" ? shown.file : "";
+
+    // Undo in time: nothing goes, and the video is listed again.
+    await p.actions?.delete?.(file);
+    expect(list()).toBeUndefined();
+    expect(h.texts()).toContain("Video deleted");
+    expect(h.buttons()).toContain("Undo");
+    await p.actions?.undo?.();
+    await new Promise((r) => setTimeout(r, 120));
+    expect(trashed).toEqual([]);
+    expect(list()).toBeDefined();
+
+    // Left alone: the video, its script and its captions go to the Trash.
+    await p.actions?.delete?.(file);
+    await vi.waitFor(() => {
+      expect(trashed.sort()).toEqual(
+        [
+          path.basename(file),
+          path.basename(file).replace(/mp4$/, "json"),
+          path.basename(file).replace(/mp4$/, "vtt"),
+        ].sort(),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(list()).toBeUndefined();
+      expect(h.texts()).not.toContain("Video deleted");
+    });
+  });
+
+  it("says under a new video what its script took in tokens, when the agent says", async () => {
+    const h = host();
+    const base = temp("anur-video-tokens-");
+    const n = needs({
+      propose: (input) => {
+        input.tokens?.(25_426);
+        return Promise.resolve(script());
+      },
+    });
+    const p = activate(h.ctx, { needs: n, base });
+    await p.actions?.make?.();
+    await vi.waitFor(() => {
+      expect(h.has("media")).toBe(true);
+    });
+    await vi.waitFor(() => {
+      expect(h.last().find((x) => x.type === "text")).toMatchObject({
+        value: expect.stringMatching(/^\d+ s · 25,426 tokens$/) as unknown,
+        quiet: true,
+      });
+    });
+  });
+});
 
 describe("what the person set for their videos", () => {
   it("goes with the question: their instructions and the model they picked", async () => {
