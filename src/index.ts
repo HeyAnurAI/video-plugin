@@ -408,18 +408,28 @@ export function activate(
         // A beat is spoken whole, as one sentence; its chunks share its length.
         const wavs: Uint8Array[][] = [];
         lengths = [];
-        for (const beat of script.beats) {
-          const wav = await speak(beat.say);
-          stopped();
-          if (!wav)
-            throw new Said(
-              "Anur's voice went off while voicing. Turn it on and generate it again.",
-            );
-          const line = trimQuiet(wav);
+        // Three beats are voiced at a time; each keeps its place.
+        const beats = script.beats;
+        const lines: Uint8Array[] = [];
+        let next = 0;
+        const voice = async () => {
+          for (let i = next++; i < beats.length; i = next++) {
+            const wav = await speak(beats[i]?.say ?? "");
+            stopped();
+            if (!wav)
+              throw new Said(
+                "Anur's voice went off while voicing. Turn it on and generate it again.",
+              );
+            lines[i] = trimQuiet(wav);
+            making.voiced = [making.voiced[0] + 1, making.voiced[1]];
+            show();
+          }
+        };
+        await Promise.all([voice(), voice(), voice()]);
+        for (const [i, beat] of beats.entries()) {
+          const line = lines[i] ?? new Uint8Array();
           wavs.push([line]);
           lengths.push(spread(beat.chunks, wavSeconds(line)));
-          making.voiced = [making.voiced[0] + 1, making.voiced[1]];
-          show();
         }
         audio = joinWavs(wavs, SPOKEN_GAPS);
       }
