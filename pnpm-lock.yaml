@@ -186,14 +186,14 @@ importers:
   .:
     devDependencies:
       '@anur/plugin-api':
-        specifier: github:HeyAnurAI/plugin-api#v5.2.0
-        version: git+https://github.com/HeyAnurAI/plugin-api.git#b52a7cc761f08c0c0234c0161b182d4c700632ef
+        specifier: github:HeyAnurAI/plugin-api#v6.2.0
+        version: git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb
+      '@anur/plugin-tools':
+        specifier: github:HeyAnurAI/plugin-tools#v1.0.0
+        version: https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
-      rolldown:
-        specifier: 1.5.0
-        version: 1.5.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -203,9 +203,14 @@ importers:
 
 packages:
 
-  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#b52a7cc761f08c0c0234c0161b182d4c700632ef':
-    resolution: {commit: b52a7cc761f08c0c0234c0161b182d4c700632ef, repo: https://github.com/HeyAnurAI/plugin-api.git, type: git}
-    version: 5.2.0
+  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb':
+    resolution: {commit: c694164a777a7e9351f5bec41b2ddbbfeb437bfb, repo: https://github.com/HeyAnurAI/plugin-api.git, type: git}
+    version: 6.2.0
+
+  '@anur/plugin-tools@https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23':
+    resolution: {gitHosted: true, integrity: sha512-tf7rRLJ1/EVIAyz9Cil18QhedG5rzTOb2krsR1bBPgo6E53++9Cg1+WLJJk6BwQWDL2k0yhx4u44REyS96A1sw==, tarball: https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23}
+    version: 1.0.0
+    hasBin: true
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -615,9 +620,13 @@ packages:
 
 snapshots:
 
-  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#b52a7cc761f08c0c0234c0161b182d4c700632ef':
+  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb':
     dependencies:
       zod: 4.6.7
+
+  '@anur/plugin-tools@https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23':
+    dependencies:
+      rolldown: 1.5.0
 
   '@jridgewell/resolve-uri@3.1.3': {}
 

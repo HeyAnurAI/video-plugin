@@ -5,7 +5,7 @@
  * renderer draws the frames. Its panel (Mock - Plugin Panel on the Left,
  * frames B) is ready, making or done.
  */
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PanelPiece, PluginContext, PluginInstance, PluginPage } from "@anur/plugin-api";
 import { captions } from "./captions.ts";
@@ -26,6 +26,7 @@ import { kitReady, setUpKit } from "./setup.ts";
 import { checkScript, mostlyCards, type Script } from "./script.ts";
 import {
   beside,
+  clock,
   defaultBase,
   madeBefore,
   newVideoPath,
@@ -46,6 +47,8 @@ export type ProposeInput = {
   problems?: string[];
   /** Asked for some scenes only, when nothing else in its script was wrong. */
   fix?: SceneFix;
+  /** Hears what each answer took in tokens, when the agent says. */
+  tokens?: (count: number) => void;
 };
 export type RenderJob = {
   script: Script;
@@ -87,6 +90,7 @@ export function needsFrom(ctx: PluginContext): Needs {
       const answer = await ctx.ask(input.fix ? fixPrompt(input.fix) : scriptPrompt(input), {
         timeoutMs: ASK_MS,
         ...(input.pick ? { pick: input.pick } : {}),
+        ...(input.tokens ? { tokens: input.tokens } : {}),
       });
       if (answer === null)
         throw new Error("your agent didn't answer. Check it's connected, then try again.");
@@ -108,7 +112,8 @@ type View =
       voiced: [number, number];
       drawn: number;
     }
-  | { at: "done"; file: string; page: string; title: string };
+  /** `used`: the tokens its script took, known only for a video just made. */
+  | { at: "done"; file: string; page: string; title: string; used?: number };
 
 /** A sentence to show the person, not a fault. */
 class Said extends Error {}
@@ -120,9 +125,12 @@ type Step = Extract<PanelPiece, { type: "steps" }>["steps"][number];
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/** How long a deleted video waits for Undo before it goes to the Trash. */
+export const UNDO_MS = 8000;
+
 export function activate(
   ctx: PluginContext,
-  opts: { needs?: Partial<Needs>; base?: string } = {},
+  opts: { needs?: Partial<Needs>; base?: string; undoMs?: number } = {},
 ): PluginInstance {
   const needs = opts.needs ?? needsFrom(ctx);
   registerKinds();
@@ -130,6 +138,8 @@ export function activate(
   let view: View = { at: "ready" };
   let notes: string[] = [];
   let made: Made[] = [];
+  /** A video deleted moments ago: off the list, put in the Trash once Undo has had its time. */
+  let deleting: { files: string[]; timer: ReturnType<typeof setTimeout> } | null = null;
   let job: AbortController | null = null;
   /** The video maker on this Mac: there, on its way (0 to 1), or why it isn't. */
   let kit: { at: "ready" } | { at: "coming"; done: number } | { at: "failed"; why: string } =
@@ -153,12 +163,38 @@ export function activate(
 
   const noteRows = (): PanelPiece[] =>
     notes.slice(0, 5).map((n) => ({ type: "text", value: cut(n, 400) }));
+  const deletedRows = (): PanelPiece[] =>
+    deleting
+      ? [
+          { type: "text", value: "Video deleted" },
+          { type: "buttons", buttons: [{ action: "undo", label: "Undo" }] },
+        ]
+      : [];
+  /** Under a video: how long it is, and what its script took when it was just made. */
+  const aboutDone = (v: Extract<View, { at: "done" }>): PanelPiece[] => {
+    const seconds = made.find((m) => m.file === v.file)?.seconds ?? null;
+    const words = [
+      ...(seconds === null ? [] : [clock(seconds)]),
+      ...(v.used ? [`${v.used.toLocaleString("en-US")} tokens`] : []),
+    ];
+    return words.length ? [{ type: "text", value: words.join(" · "), quiet: true }] : [];
+  };
   const list = (): PanelPiece[] => {
     const rows = made
-      .filter((m) => m.file.length <= 400)
+      .filter((m) => m.file.length <= 400 && !deleting?.files.includes(m.file))
       .slice(0, 100)
       .map((m) => ({ id: m.file, label: cut(m.label, 120), detail: m.detail }));
-    return rows.length ? [{ type: "list", title: "Earlier videos", action: "open", rows }] : [];
+    return rows.length
+      ? [
+          {
+            type: "list",
+            title: "Earlier videos",
+            action: "open",
+            remove: { action: "delete", label: "Delete video" },
+            rows,
+          },
+        ]
+      : [];
   };
 
   const status = () => {
@@ -217,7 +253,9 @@ export function activate(
     if (view.at === "done") {
       pieces.push(
         ...noteRows(),
+        ...deletedRows(),
         { type: "media", kind: "video", file: view.file, label: cut(view.title, 80) },
+        ...aboutDone(view),
         {
           type: "buttons",
           buttons: [
@@ -226,7 +264,14 @@ export function activate(
           ],
         },
         // The way back to the options, for a video of the page in front.
-        { type: "buttons", buttons: [{ action: "new", label: "New video" }] },
+        // The trash sits here, where two buttons above would be squeezed onto two lines.
+        {
+          type: "buttons",
+          buttons: [
+            { action: "new", label: "New video" },
+            { action: "delete", label: "Delete video", icon: "trash" },
+          ],
+        },
         ...list(),
       );
       ctx.panel(pieces);
@@ -238,10 +283,11 @@ export function activate(
     // The page is named on the page itself; the panel says only what a video of it costs.
     const tokens =
       page && size?.path === page.path
-        ? `About ${estimateTokens(size.chars, seconds).toLocaleString("en-US")} tokens`
+        ? `~${estimateTokens(size.chars, seconds).toLocaleString("en-US")} tokens`
         : null;
     pieces.push(
       ...noteRows(),
+      ...deletedRows(),
       ...(page ? [] : [{ type: "text" as const, value: "Open a page to generate a video of it." }]),
       { type: "setting", key: "length" },
       { type: "setting", key: "narration", needs: "voice" },
@@ -256,8 +302,8 @@ export function activate(
             {
               type: "buttons" as const,
               buttons: [{ action: "make", label: "Generate video", primary: true }],
+              ...(tokens ? { note: tokens } : {}),
             },
-            ...(tokens ? [{ type: "text" as const, value: tokens }] : []),
           ]
         : []),
       ...list(),
@@ -310,8 +356,36 @@ export function activate(
     await measure();
   }
 
+  /** Puts the video deleted moments ago in the Trash, with its script and captions. */
+  async function trashDeleted() {
+    const d = deleting;
+    if (!d) return;
+    clearTimeout(d.timer);
+    deleting = null;
+    let failed = false;
+    for (const f of d.files) {
+      if (
+        !(await access(f).then(
+          () => true,
+          () => false,
+        ))
+      )
+        continue;
+      await ctx.trash(f).catch(() => {
+        failed = true;
+      });
+    }
+    if (failed) notes = ["The video couldn't be moved to the Trash."];
+    await refresh();
+  }
+
   /** The agent's script, asked again once with what was wrong. */
-  async function propose(page: PluginPage, seconds: number, signal: AbortSignal): Promise<Script> {
+  async function propose(
+    page: PluginPage,
+    seconds: number,
+    signal: AbortSignal,
+    tokens: (count: number) => void,
+  ): Promise<Script> {
     const ask = needs.propose;
     if (!ask) throw new Said("Anur can't ask your agent for a script here yet.");
     const text = await page.read();
@@ -323,6 +397,7 @@ export function activate(
       seconds,
       ...(style ? { style } : {}),
       ...(pick ? { pick } : {}),
+      tokens,
     };
     // Asking again costs as long as asking: text a little too long is cut to fit instead.
     const first = await ask(input);
@@ -393,7 +468,14 @@ export function activate(
       if (kit.at !== "ready") throw new Said("The video maker isn't ready yet.");
       show();
       const seconds = Number(ctx.setting<string>("length")) || 15;
-      const script = "script" in from ? from.script : await propose(from.page, seconds, signal);
+      // Every answer counts, a script asked again too.
+      let used = 0;
+      const script =
+        "script" in from
+          ? from.script
+          : await propose(from.page, seconds, signal, (n) => {
+              used += n;
+            });
       stopped();
 
       let lengths: number[][] | undefined;
@@ -468,7 +550,14 @@ export function activate(
       await rename(files.json, `${stem}.json`);
       await rename(files.vtt, `${stem}.vtt`);
       await rename(files.mp4, `${stem}.mp4`);
-      if (mine()) view = { at: "done", file: `${stem}.mp4`, page: pageLabel, title: script.title };
+      if (mine())
+        view = {
+          at: "done",
+          file: `${stem}.mp4`,
+          page: pageLabel,
+          title: script.title,
+          ...(used > 0 ? { used } : {}),
+        };
     } catch (e) {
       if (mine() && !signal.aborted) {
         view = before.at === "done" ? before : { at: "ready" };
@@ -566,6 +655,31 @@ export function activate(
         if (file && !job) await open(file);
         return undefined;
       },
+      // Off the list at once, in the Trash after a few seconds: Undo brings it back until then.
+      delete: async (file) => {
+        const mp4 = file ?? (view.at === "done" ? view.file : null);
+        if (!mp4 || job) return undefined;
+        await trashDeleted();
+        deleting = {
+          files: [mp4, beside(mp4, ".json"), beside(mp4, ".vtt")],
+          timer: setTimeout(() => void trashDeleted(), opts.undoMs ?? UNDO_MS),
+        };
+        if (view.at === "done" && view.file === mp4) {
+          view = { at: "ready" };
+          void measure();
+        }
+        notes = [];
+        draw();
+        return undefined;
+      },
+      undo: () => {
+        if (deleting) {
+          clearTimeout(deleting.timer);
+          deleting = null;
+          draw();
+        }
+        return Promise.resolve(undefined);
+      },
     },
     settingsChanged: () => {
       if (view.at === "ready") draw();
@@ -573,6 +687,7 @@ export function activate(
     stop: () => {
       job?.abort();
       settingUp.abort();
+      void trashDeleted();
       stopPage();
     },
   };
