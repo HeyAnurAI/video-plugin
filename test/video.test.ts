@@ -284,7 +284,7 @@ function needs(over: Partial<Needs> = {}): Needs & { proposals: unknown[] } {
     speak: () => Promise.resolve(wav(1)),
     propose: (input) => {
       // What was asked; the token count is the plugin's own ear, not part of the question.
-      proposals.push({ ...input, tokens: undefined });
+      proposals.push({ ...input, tokens: undefined, working: undefined });
       return Promise.resolve(script());
     },
     render: async (job) => {
@@ -636,6 +636,42 @@ describe("deleting a video", () => {
       expect(list()).toBeUndefined();
       expect(h.texts()).not.toContain("Video deleted");
     });
+  });
+
+  it("shows the agent at work under Writing the script, timed from the first ask", async () => {
+    const h = host();
+    const steps = () => {
+      const p = h.last().find((x) => x.type === "steps");
+      return p?.type === "steps" ? p.steps : [];
+    };
+    let seen: unknown[] = [];
+    const n = needs({
+      propose: (input) => {
+        input.working?.({ agent: "claude-code", writing: false });
+        const since = steps()[0]?.working?.since;
+        expect(steps()[0]?.working).toEqual({ agent: "claude-code", since });
+        input.working?.({ agent: "claude-code", writing: true });
+        seen = [steps()[0]?.working, since];
+        return Promise.resolve(script());
+      },
+    });
+    const p = activate(h.ctx, { needs: n, base: temp("anur-video-working-") });
+    await p.actions?.make?.();
+    await vi.waitFor(() => {
+      expect(h.has("media")).toBe(true);
+    });
+    const [last, since] = seen;
+    expect(since).toEqual(expect.any(Number));
+    expect(last).toEqual({ agent: "claude-code", since, doing: "Writing…" });
+    // Gone once the script is written.
+    expect(
+      h.panels
+        .flat()
+        .some(
+          (x) =>
+            x.type === "steps" && x.steps[0]?.label === "Script written" && x.steps[0]?.working,
+        ),
+    ).toBe(false);
   });
 
   it("says under a new video what its script took in tokens, when the agent says", async () => {
