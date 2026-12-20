@@ -8,11 +8,7 @@ import {
   KINDS,
   registerKinds,
 } from "../src/scenes.ts";
-import {
-  checkScript,
-  clearSceneKinds,
-  mostlyCards,
-} from "../src/script.ts";
+import { checkScript, clearSceneKinds, mostlyCards } from "../src/script.ts";
 
 const kind = (name: string) => {
   const k = KINDS.find((x) => x.kind === name);
@@ -112,8 +108,7 @@ describe("the person's own instructions", () => {
 
 describe("what a video costs", () => {
   it("grows with the doc and with the length, to the nearest 500 tokens", async () => {
-    const { estimateTokens, MAX_DOC_CHARS } =
-      await import("../src/propose.ts");
+    const { estimateTokens, MAX_DOC_CHARS } = await import("../src/propose.ts");
     const short = estimateTokens(1_000, 15);
     expect(short % 500).toBe(0);
     expect(estimateTokens(40_000, 15)).toBeGreaterThan(short + 9_000);
@@ -146,7 +141,9 @@ describe("the scenes that stay", () => {
     const one = (step: object) => checkPicture({ kind: "picture", steps: [step] }, about);
     expect(one({ show: ["cache"] })).toMatch(/must name parts that have a col and a row/);
     expect(one({ send: [{ from: "you", to: "you", what: "hi" }] })).toMatch(/and differ/);
-    expect(one({ send: [{ from: "you", to: "air", what: "x".repeat(27) }] })).toMatch(
+    // A fifth over its limit still reads well, so it stays as written; past that it is refused.
+    expect(one({ send: [{ from: "you", to: "air", what: "x".repeat(32) }] })).toBeNull();
+    expect(one({ send: [{ from: "you", to: "air", what: "x".repeat(33) }] })).toMatch(
       /at most 26 characters/,
     );
     expect(one({ mark: [{ on: "air", as: "broken" }] })).toMatch(/ok, bad or ask/);
@@ -167,8 +164,56 @@ describe("the scenes that stay", () => {
       ]),
     ).toBeNull();
     expect(screen([[{ video: "x" }]])).toMatch(/one of you, agent, card, button, tap, tag/);
-    expect(screen([[{ button: "x".repeat(19) }]])).toMatch(/at most 18 characters/);
+    expect(screen([[{ button: "x".repeat(23) }]])).toMatch(/at most 18 characters/);
     expect(screen([[], []])).toBe("Nothing happens in it: put something on the screen.");
+  });
+
+  it("mends what an agent writes a little off, losing nothing", () => {
+    // "all" in a list, one thing where a list goes, a bare pair, a bare part to look at.
+    const scene = {
+      kind: "picture",
+      steps: [
+        { show: "you", look: ["all"] },
+        { send: { from: "you", to: "model", what: "hello" }, link: ["model", "air"], look: "air" },
+        { mark: { on: "air", as: "ok" }, look: [] },
+      ],
+    };
+    expect(checkPicture(scene, about)).toBeNull();
+    expect(scene.steps).toEqual([
+      { show: ["you"], look: "all" },
+      {
+        send: [{ from: "you", to: "model", what: "hello" }],
+        link: [["model", "air"]],
+        look: ["air"],
+      },
+      { mark: [{ on: "air", as: "ok" }] },
+    ]);
+  });
+
+  it("cuts only what is near its limit at first, and gives a beat's last chunk the steps past it", () => {
+    const sent = (n: number) => ({
+      kind: "picture",
+      steps: [{ send: [{ from: "you", to: "air", what: "x".repeat(n) }] }],
+    });
+    // Up to half over is cut to fit; further over is sent back, until everything is cut.
+    const near = sent(39);
+    expect(checkPicture(near, { ...about, clip: "near" })).toBeNull();
+    expect(near.steps[0]?.send[0]?.what).toHaveLength(26);
+    expect(checkPicture(sent(40), { ...about, clip: "near" })).toMatch(/at most 26 characters/);
+    expect(checkPicture(sent(40), { ...about, clip: "all" })).toBeNull();
+    const many = {
+      kind: "picture",
+      steps: [{ show: ["you"] }, {}, { show: ["model"] }, { show: ["air"], look: "all" }],
+    };
+    expect(checkPicture(many, about)).toMatch(/one step per chunk, 3 here/);
+    expect(checkPicture(many, { ...about, clip: "near" })).toBeNull();
+    expect(many.steps).toEqual([{ show: ["you"] }, {}, { show: ["model", "air"], look: "all" }]);
+    const chat = {
+      kind: "screen",
+      steps: [[{ you: "Hi" }], [], [{ agent: "Hello" }], [{ tap: 1 }]],
+    };
+    expect(checkScreen(chat, { ...about, clip: "near" })).toBeNull();
+    expect(chat.steps).toEqual([[{ you: "Hi" }], [], [{ agent: "Hello" }, { tap: 1 }]]);
   });
 
   it("cuts text that is too long to fit when told to, instead of refusing it", () => {
@@ -185,13 +230,13 @@ describe("the scenes that stay", () => {
     );
     // The second time: taken, cut at a word.
     const cut = scene();
-    expect(checkScreen(cut, { ...about, clip: true })).toBeNull();
+    expect(checkScreen(cut, { ...about, clip: "all" })).toBeNull();
     expect(cut.steps[0]?.[0]?.card.rows).toEqual(["Nonstop, leaves 7:05 in the…", "a", "b"]);
     const sent = {
       kind: "picture",
       steps: [{ send: [{ from: "you", to: "air", what: "x".repeat(40) }] }],
     };
-    expect(checkPicture(sent, { ...about, clip: true })).toBeNull();
+    expect(checkPicture(sent, { ...about, clip: "all" })).toBeNull();
     expect(sent.steps[0]?.send[0]?.what).toHaveLength(26);
     // A card kind's text too.
     const myth = {
@@ -199,7 +244,7 @@ describe("the scenes that stay", () => {
       belief: "The model is the clever part that books",
       truth: "Code books",
     };
-    expect(checkScene(kind("myth"), myth, true)).toBeNull();
+    expect(checkScene(kind("myth"), myth, "all")).toBeNull();
     expect(myth.belief).toBe("The model is the clever part…");
   });
 

@@ -46,6 +46,47 @@ Document (${input.page}):
 ${input.text.slice(0, MAX_DOC_CHARS)}`;
 }
 
+/** Some scenes of a script to write again: the script, those scenes' ids, and what was wrong. */
+export type SceneFix = { script: Record<string, unknown>; scenes: string[]; problems: string[] };
+
+/**
+ * The question that fixes a few scenes of a script the agent already wrote.
+ * It carries their beats and the parts, not the document: a scene only shows
+ * what its beat says.
+ */
+export function fixPrompt(fix: SceneFix): string {
+  const s = fix.script as {
+    understanding?: { parts?: unknown };
+    beats?: unknown;
+    scenes?: unknown;
+  };
+  const mine = new Set(fix.scenes);
+  const beats = (Array.isArray(s.beats) ? (s.beats as { id?: unknown; chunks?: unknown }[]) : [])
+    .filter((b) => typeof b.id === "string" && mine.has(b.id))
+    .map((b) => ({ id: b.id, chunks: b.chunks }));
+  const scenes = (s.scenes ?? {}) as Record<string, unknown>;
+  const was = Object.fromEntries(fix.scenes.map((id) => [id, scenes[id] ?? null]));
+  return `These scenes of a video's script were refused. Write them again.
+
+Return only JSON, in this shape:
+{"scenes":{"b1":{"kind":"..."}}}
+
+Fix these:
+${fix.problems.map((p) => `- ${p}`).join("\n")}
+
+Their beats; a scene changes once on each chunk:
+${JSON.stringify(beats)}
+
+The parts a picture may show, by id:
+${JSON.stringify(s.understanding?.parts ?? [])}
+
+The scenes as they were:
+${JSON.stringify(was)}
+
+Scene kinds:
+${catalogue()}`;
+}
+
 /**
  * About how many tokens a video of `seconds` costs for a doc of `chars`
  * characters: the question (four characters a token) and the script that
