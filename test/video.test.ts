@@ -5,18 +5,9 @@ import { PanelPieces, type PanelPiece, type PluginContext } from "@anur/plugin-a
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { captions } from "../src/captions.ts";
 import { activate, type Needs } from "../src/index.ts";
-import {
-  joinWavs,
-  spread,
-  timeline,
-  trimQuiet,
-  wavSeconds,
-} from "../src/narration.ts";
-import {
-  checkScript,
-  clearSceneKinds,
-  registerSceneKind,
-} from "../src/script.ts";
+import { fixPrompt, scriptPrompt, type SceneFix } from "../src/propose.ts";
+import { joinWavs, spread, timeline, trimQuiet, wavSeconds } from "../src/narration.ts";
+import { checkScript, clearSceneKinds, registerSceneKind } from "../src/script.ts";
 import { madeBefore } from "../src/store.ts";
 
 const temp = (p: string) => mkdtempSync(path.join(tmpdir(), p));
@@ -163,7 +154,7 @@ describe("video script", () => {
     ]);
   });
 
-  it("refuses a beat with no scene, a scene with no beat, an unknown part or kind, and too many words", () => {
+  it("refuses a beat with no scene, an unknown part or kind, and too many words; drops a scene with no beat", () => {
     const r = checkScript(
       script({
         understanding: {
@@ -174,13 +165,27 @@ describe("video script", () => {
       }),
       { text: DOC, seconds: 1 },
     );
-    expect(r.ok ? [] : r.problems).toEqual([
-      'A relation names part "x", which isn\'t in the parts.',
-      'Beat "b2" has no scene.',
-      'Scene "b1" is of kind "chart", which Anur can\'t draw.',
-      'Scene "b9" has no beat with that id.',
-      "The narration has 17 words; a 1 s video fits about 3.",
-    ]);
+    // What is wrong inside a scene comes last; with more than scenes wrong, the whole script is asked again.
+    expect(r).toEqual({
+      ok: false,
+      problems: [
+        'A relation names part "x", which isn\'t in the parts.',
+        "The narration has 17 words; a 1 s video fits about 3.",
+        'Beat "b2" has no scene.',
+        'Scene "b1" is of kind "chart", which Anur can\'t draw.',
+      ],
+    });
+    // With only scenes wrong, it says which.
+    expect(
+      checkScript(script({ scenes: { b1: { kind: "chart" }, b9: { kind: "card" } } }), doc),
+    ).toEqual({
+      ok: false,
+      problems: [
+        'Beat "b2" has no scene.',
+        'Scene "b1" is of kind "chart", which Anur can\'t draw.',
+      ],
+      scenes: ["b2", "b1"],
+    });
     expect(checkScript("not json", doc)).toEqual({
       ok: false,
       problems: ["The script isn't a JSON object."],
@@ -375,7 +380,7 @@ describe("the video plugin's panel", () => {
   it("asks the agent again once with the problems, then shows them", async () => {
     const h = host();
     const base = temp("anur-movies-");
-    const bad = script({ scenes: {} });
+    const bad = script({ title: "" });
     const n = needs({ propose: (input) => (n.proposals.push(input), Promise.resolve(bad)) });
     const p = activate(h.ctx, { needs: n, base });
     await p.actions?.make?.();
@@ -383,11 +388,77 @@ describe("the video plugin's panel", () => {
       expect(h.texts().join(" ")).toMatch(/didn't hold up/);
     });
     expect(n.proposals).toHaveLength(2);
-    expect(n.proposals[1]).toMatchObject({
-      problems: ['Beat "b1" has no scene.', 'Beat "b2" has no scene.'],
-    });
-    expect(h.texts()).toContain('Beat "b1" has no scene.');
+    expect(n.proposals[1]).toMatchObject({ problems: ['"title" must be a short line of words.'] });
+    expect(n.proposals[1]).not.toHaveProperty("fix");
+    expect(h.texts()).toContain('"title" must be a short line of words.');
     expect(files(path.join(base, "Team Space"))).toEqual([]);
+  });
+
+  it("asks only for the scenes that were wrong, and makes the video with them", async () => {
+    const h = host();
+    const base = temp("anur-movies-");
+    const n = needs({
+      propose: (input) => {
+        n.proposals.push(input);
+        return Promise.resolve(
+          input.fix
+            ? { scenes: { b2: { kind: "card", text: "Kept" }, b1: { kind: "chart" } } }
+            : script({ scenes: { b1: script().scenes.b1, b2: { kind: "chart" } } }),
+        );
+      },
+    });
+    const p = activate(h.ctx, { needs: n, base });
+    await p.actions?.make?.();
+    await vi.waitFor(() => {
+      expect(h.has("media")).toBe(true);
+    });
+    expect(n.proposals).toHaveLength(2);
+    // Only the scene that was wrong is taken from the answer; the good one stays.
+    expect(n.proposals[1]).toMatchObject({
+      fix: { scenes: ["b2"], problems: ['Scene "b2" is of kind "chart", which Anur can\'t draw.'] },
+    });
+    const asked = fixPrompt((n.proposals[1] as { fix: SceneFix }).fix);
+    expect(asked).toContain('Scene "b2" is of kind "chart"');
+    expect(asked).toContain("and one kept idea proves it works.");
+    expect(asked).not.toContain("A new person opens Anur");
+    expect(asked.length).toBeLessThan(scriptPrompt({ page: "p", text: DOC, seconds: 15 }).length);
+  });
+
+  it("gets the video maker ready first, shows how far it is, and offers another try if it fails", async () => {
+    const h = host();
+    let fail = true;
+    let step: (done: number) => void = () => undefined;
+    let finish: () => void = () => undefined;
+    const n = needs({
+      kitReady: () => Promise.resolve(false),
+      setUp: (onProgress) => {
+        step = onProgress;
+        return new Promise<void>((resolve, reject) => {
+          finish = () => (fail ? reject(new Error("no network")) : resolve());
+        });
+      },
+    });
+    const p = activate(h.ctx, { needs: n, base: temp("anur-movies-") });
+    await vi.waitFor(() => {
+      expect(h.texts()).toContain("Getting the video maker ready: 0%");
+    });
+    expect(h.buttons()).not.toContain("Generate video");
+    step(0.4);
+    expect(h.texts()).toContain("Getting the video maker ready: 40%");
+    finish();
+    await vi.waitFor(() => {
+      expect(h.texts()).toContain("The video maker couldn't be set up: no network");
+    });
+    expect(h.buttons()).toEqual(["Try again"]);
+    fail = false;
+    const again = p.actions?.setup?.();
+    await vi.waitFor(() => {
+      expect(h.texts()).toContain("Getting the video maker ready: 0%");
+    });
+    finish();
+    await again;
+    expect(h.buttons()).toContain("Generate video");
+    expect(h.texts().join(" ")).not.toMatch(/video maker/);
   });
 
   it("asks again once for a deck of cards, and takes the second as it comes", async () => {

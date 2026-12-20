@@ -40,11 +40,13 @@ export type Script = {
 };
 
 /** What a scene's check may lean on: the parts drawn in the picture, and its beat's chunks. */
+/** How much too-long text is cut to fit: only what is near its limit, or all of it. */
+export type Clip = "near" | "all";
 export type About = {
   parts: Set<string>;
   chunks: number;
   /** Text too long for the screen is cut to fit rather than refused. */
-  clip?: boolean;
+  clip?: Clip;
 };
 export type SceneKind = { kind: string; check(scene: Scene, about: About): string | null };
 
@@ -60,7 +62,10 @@ export function clearSceneKinds(): void {
   kinds.clear();
 }
 
-export type Checked = { ok: true; script: Script } | { ok: false; problems: string[] };
+export type Checked =
+  | { ok: true; script: Script }
+  /** `scenes` when nothing else is wrong: the ids of the scenes to write again. */
+  | { ok: false; problems: string[]; scenes?: string[] };
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -97,11 +102,12 @@ export const wordsAllowed = (seconds: number) => Math.ceil(wordsFor(seconds) * 1
 /**
  * Checks a proposed script against the doc it explains (its text, and the
  * video's length in seconds). Problems are sentences the agent can act on.
- * With `clip`, on-screen text that is too long is cut to fit in the script itself.
+ * With `clip`, on-screen text that is too long is cut to fit in the script itself:
+ * "near" only what is a little over, "all" whatever its length.
  */
 export function checkScript(
   raw: unknown,
-  doc: { text: string; seconds: number; clip?: boolean },
+  doc: { text: string; seconds: number; clip?: Clip },
 ): Checked {
   const problems: string[] = [];
   if (!isObject(raw)) return { ok: false, problems: ["The script isn't a JSON object."] };
@@ -157,6 +163,13 @@ export function checkScript(
       }
   }
 
+  // What is wrong inside one scene is kept apart: when that is all, only those scenes are asked for again.
+  const sceneProblems: string[] = [];
+  const wrongScenes = new Set<string>();
+  const inScene = (id: string, problem: string) => {
+    sceneProblems.push(problem);
+    wrongScenes.add(id);
+  };
   const beatIds = new Set<string>();
   const chunksOf = new Map<string, number>();
   const said: string[] = [];
@@ -190,24 +203,28 @@ export function checkScript(
   if (!isObject(raw.scenes)) {
     problems.push('"scenes" must give one scene per beat, by the beat\'s id.');
   } else {
-    for (const id of beatIds) if (!(id in raw.scenes)) problems.push(`Beat "${id}" has no scene.`);
+    for (const id of beatIds) if (!(id in raw.scenes)) inScene(id, `Beat "${id}" has no scene.`);
     for (const [id, s] of Object.entries(raw.scenes)) {
-      if (!beatIds.has(id)) problems.push(`Scene "${id}" has no beat with that id.`);
+      // A scene for no beat is never drawn, so it is dropped rather than sent back.
+      if (!beatIds.has(id)) {
+        delete raw.scenes[id];
+        continue;
+      }
       if (!isObject(s) || !text(s.kind)) {
-        problems.push(`Scene "${id}" needs a kind.`);
+        inScene(id, `Scene "${id}" needs a kind.`);
         continue;
       }
       const kind = kinds.get(s.kind);
       if (!kind) {
-        problems.push(`Scene "${id}" is of kind "${s.kind}", which Anur can't draw.`);
+        inScene(id, `Scene "${id}" is of kind "${s.kind}", which Anur can't draw.`);
         continue;
       }
       const problem = kind.check(s as Scene, {
         parts: placed,
         chunks: chunksOf.get(id) ?? 3,
-        ...(doc.clip ? { clip: true } : {}),
+        ...(doc.clip ? { clip: doc.clip } : {}),
       });
-      if (problem) problems.push(`Scene "${id}": ${problem}`);
+      if (problem) inScene(id, `Scene "${id}": ${problem}`);
     }
   }
 
@@ -223,7 +240,9 @@ export function checkScript(
       `The narration has ${String(count)} words; a ${String(doc.seconds)} s video fits about ${String(wordsFor(doc.seconds))}.`,
     );
 
-  return problems.length ? { ok: false, problems } : { ok: true, script: raw as Script };
+  if (problems.length) return { ok: false, problems: [...problems, ...sceneProblems] };
+  if (sceneProblems.length) return { ok: false, problems: sceneProblems, scenes: [...wrongScenes] };
+  return { ok: true, script: raw as Script };
 }
 
 /** Why a script is a deck of cards rather than a picture, as a sentence for the agent; null when it draws. */

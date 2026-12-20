@@ -2,32 +2,29 @@
  * Draws one video. `node render.mjs <props.json> <out.mp4>`: the props are the
  * script, its timeline, and the narration's WAV path or null. Says how far it
  * is on stdout, one line at a time: `frames <drawn> <of>`, then `done`.
- * `node render.mjs --bundle` only builds the scenes' page ahead of time.
+ * `node render.mjs --browser` fetches the browser it draws with, saying
+ * `browser <percent>` as it comes. The scenes' page is already built, in
+ * `build/` beside this file (bundle.mjs builds it; the plugin carries it).
  */
 import { createServer } from "node:http";
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bundle } from "@remotion/bundler";
-import { renderMedia, selectComposition } from "@remotion/renderer";
+import { ensureBrowser, renderMedia, selectComposition } from "@remotion/renderer";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const build = path.join(here, "build");
+const serveUrl = path.join(path.dirname(fileURLToPath(import.meta.url)), "build");
 
-/** The scenes' page, built once and again whenever a scene file is newer. */
-async function page() {
-  const newest = Math.max(
-    ...["index.ts", "Root.tsx", "Doc.tsx", "Picture.tsx"].map(
-      (f) => statSync(path.join(here, "src", f)).mtimeMs,
-    ),
-  );
-  const index = path.join(build, "index.html");
-  if (existsSync(index) && statSync(index).mtimeMs > newest) return build;
-  return bundle({ entryPoint: path.join(here, "src", "index.ts"), outDir: build });
-}
-
-if (process.argv[2] === "--bundle") {
-  await page();
+if (process.argv[2] === "--browser") {
+  await ensureBrowser({
+    onBrowserDownload: () => ({
+      version: null,
+      onProgress: ({ percent }) => {
+        console.log(`browser ${String(Math.round(percent * 100))}`);
+      },
+    }),
+  });
+  console.log("done");
   process.exit(0);
 }
 
@@ -51,12 +48,13 @@ if (props.audio) {
 }
 
 try {
-  const serveUrl = await page();
   const composition = await selectComposition({ serveUrl, id: "Doc", inputProps: props });
   await renderMedia({
     composition,
     serveUrl,
     codec: "h264",
+    // Six tabs in ten cores drew fastest when timed: a little over half, never more than eight.
+    concurrency: Math.min(8, Math.max(1, Math.round(availableParallelism() * 0.6))),
     outputLocation: out,
     inputProps: props,
     onProgress: ({ renderedFrames }) => {

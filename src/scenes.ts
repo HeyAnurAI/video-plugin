@@ -5,7 +5,7 @@
  * (Mock - Video Scene Kinds), for what a picture can't show. Each says what it
  * needs and how long each text may be; a scene changes once on each spoken chunk.
  */
-import { registerSceneKind, type About, type Scene } from "./script.ts";
+import { registerSceneKind, type About, type Clip, type Scene } from "./script.ts";
 
 /** A field of a scene: text of at most `max` characters, a whole number, a yes/no, a list or a group. */
 type Field =
@@ -103,22 +103,28 @@ export function clipped(v: string, max: number): string {
   return `${(word > max * 0.6 ? cut.slice(0, word) : cut).trimEnd()}…`;
 }
 
+/** Whether text of `length`, too long for `max`, is cut to fit rather than sent back. */
+const cuts = (clip: Clip | undefined, length: number, max: number) =>
+  clip === "all" || (clip === "near" && length <= Math.ceil(max * 1.5));
+
 /**
  * What's wrong with `v` as field `f`, named `at`; null when it fits. With
- * `put`, text that is too long is cut to fit and put back instead.
+ * `clip` and `put`, text that is too long is cut to fit and put back instead.
  */
 function wrong(
   f: Field,
   v: unknown,
   at: string,
   whole: Record<string, unknown>,
+  clip?: Clip,
   put?: (cut: string) => void,
 ): string | null {
   if (f.t === "text") {
     if (v === undefined && f.optional) return null;
     if (typeof v !== "string" || !v.trim()) return `"${at}" must be text.`;
     if (v.length <= f.max) return null;
-    if (!put) return `"${at}" is ${String(v.length)} characters; it fits ${String(f.max)}.`;
+    if (!put || !cuts(clip, v.length, f.max))
+      return `"${at}" is ${String(v.length)} characters; it fits ${String(f.max)}.`;
     put(clipped(v, f.max));
     return null;
   }
@@ -138,23 +144,23 @@ function wrong(
         : `"${at}" must list ${String(f.min)} to ${String(f.max)}.`;
     const list = v as unknown[];
     for (const [i, x] of list.entries()) {
-      const w = wrong(f.item, x, `${at}[${String(i)}]`, whole, put && ((cut) => (list[i] = cut)));
+      const w = wrong(f.item, x, `${at}[${String(i)}]`, whole, clip, (cut) => (list[i] = cut));
       if (w) return w;
     }
     return null;
   }
   if (!isObject(v)) return `"${at}" is missing.`;
   for (const [k, sub] of Object.entries(f.fields)) {
-    const w = wrong(sub, v[k], `${at}.${k}`, whole, put && ((cut) => (v[k] = cut)));
+    const w = wrong(sub, v[k], `${at}.${k}`, whole, clip, (cut) => (v[k] = cut));
     if (w) return w;
   }
   return null;
 }
 
 /** What's wrong with a scene of a kind, as one sentence; null when it can be drawn. */
-export function checkScene(kind: Kind, scene: Scene, clip = false): string | null {
+export function checkScene(kind: Kind, scene: Scene, clip?: Clip): string | null {
   for (const [k, f] of Object.entries(kind.fields)) {
-    const w = wrong(f, scene[k], k, scene, clip ? (cut) => (scene[k] = cut) : undefined);
+    const w = wrong(f, scene[k], k, scene, clip, (cut) => (scene[k] = cut));
     if (w) return w;
   }
   return null;
@@ -177,18 +183,58 @@ const SENT = 26;
 const MARKED = 30;
 const NOTED = 36;
 
-/** Whether `o[k]` is text that fits `max`; when clipping, text that is too long is cut to fit first. */
-function fits(o: object, k: string | number, max: number, clip?: boolean): boolean {
+/**
+ * Whether `o[k]` is text that fits `max`. A fifth over still reads well in a
+ * picture or a chat, so it stays as written; past that it is cut to fit when
+ * clipping says so.
+ */
+function fits(o: object, k: string | number, max: number, clip?: Clip): boolean {
   const on = o as Record<string | number, unknown>;
   const v = on[k];
   if (typeof v !== "string" || !v.trim()) return false;
-  if (v.length > max && clip) on[k] = clipped(v, max);
-  return v.length <= max || clip === true;
+  if (v.length <= Math.ceil(max * 1.2)) return true;
+  if (!cuts(clip, v.length, max)) return false;
+  on[k] = clipped(v, max);
+  return true;
+}
+
+/** `v` as the list it should be: one thing where a list goes is a list of it. */
+const listed = (v: unknown): unknown => (v === undefined || Array.isArray(v) ? v : [v]);
+/** A pair given bare, where a list of pairs goes, is a list of that pair. */
+const pairs = (v: unknown): unknown =>
+  Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "string") ? [v] : v;
+
+/**
+ * Mends what an agent often writes a little off and nothing is lost by
+ * fixing: one thing where a list goes, "all" inside a list, and, when
+ * clipping, more steps than the beat has chunks (the last takes the rest).
+ */
+function mendPicture(steps: unknown[], about: About): void {
+  for (const step of steps) {
+    if (!isObject(step)) continue;
+    for (const k of ["show", "send", "mark", "note"])
+      if (step[k] !== undefined) step[k] = listed(step[k]);
+    for (const k of ["link", "cut"]) if (step[k] !== undefined) step[k] = pairs(step[k]);
+    const look = step.look;
+    if (Array.isArray(look) && (look.includes("all") || look.length === 0)) {
+      if (look.length === 0) delete step.look;
+      else step.look = "all";
+    } else if (typeof look === "string" && look !== "all") step.look = [look];
+    if (about.clip && Array.isArray(step.send) && step.send.length > 3) step.send.length = 3;
+  }
+  if (!about.clip || steps.length <= about.chunks) return;
+  const last = steps[about.chunks - 1];
+  for (const extra of steps.splice(about.chunks)) {
+    if (!isObject(last) || !isObject(extra)) continue;
+    for (const [k, v] of Object.entries(extra))
+      last[k] = Array.isArray(v) && Array.isArray(last[k]) ? [...last[k], ...(v as unknown[])] : v;
+  }
 }
 
 /** What's wrong with a picture scene; null when it can be drawn. */
 export function checkPicture(scene: Scene, about: About): string | null {
   const steps = scene.steps;
+  if (Array.isArray(steps)) mendPicture(steps, about);
   if (!Array.isArray(steps) || steps.length === 0 || steps.length > about.chunks)
     return `"steps" must list one step per chunk, ${String(about.chunks)} here, each {} when nothing happens.`;
   const part = (v: unknown) => typeof v === "string" && about.parts.has(v);
@@ -244,12 +290,19 @@ export function checkScreen(scene: Scene, about: About): string | null {
   if (scene.title !== undefined && !fits(scene, "title", 18, about.clip))
     return '"title" is at most 18 characters.';
   const steps = scene.steps;
+  // When clipping, steps past the beat's chunks play with its last.
+  if (about.clip && Array.isArray(steps) && steps.length > about.chunks) {
+    const rest = steps.splice(about.chunks).flat();
+    const last: unknown = steps[about.chunks - 1];
+    if (Array.isArray(last)) last.push(...rest);
+  }
   if (!Array.isArray(steps) || steps.length === 0 || steps.length > about.chunks)
     return `"steps" must list one step per chunk, ${String(about.chunks)} here, each a list, [] when nothing happens.`;
   let happens = false;
   for (const [i, step] of steps.entries()) {
     const at = `steps[${String(i)}]`;
-    if (!Array.isArray(step) || step.length > 2) return `"${at}" is a list of at most 2 things.`;
+    if (!Array.isArray(step) || (step.length > 2 && !about.clip))
+      return `"${at}" is a list of at most 2 things.`;
     for (const it of step as unknown[]) {
       const key = isObject(it) ? Object.keys(it)[0] : undefined;
       if (!isObject(it) || key === undefined || Object.keys(it).length !== 1)

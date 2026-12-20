@@ -7,12 +7,7 @@
  */
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type {
-  PanelPiece,
-  PluginContext,
-  PluginInstance,
-  PluginPage,
-} from "@anur/plugin-api";
+import type { PanelPiece, PluginContext, PluginInstance, PluginPage } from "@anur/plugin-api";
 import { captions } from "./captions.ts";
 import {
   GAPS,
@@ -24,9 +19,10 @@ import {
   wavSeconds,
   type Timeline,
 } from "./narration.ts";
-import { estimateTokens, readAnswer, scriptPrompt } from "./propose.ts";
-import { kitMissing, renderWithKit } from "./render.ts";
+import { estimateTokens, fixPrompt, readAnswer, scriptPrompt, type SceneFix } from "./propose.ts";
+import { renderWithKit } from "./render.ts";
 import { registerKinds } from "./scenes.ts";
+import { kitReady, setUpKit } from "./setup.ts";
 import { checkScript, mostlyCards, type Script } from "./script.ts";
 import {
   beside,
@@ -48,6 +44,8 @@ export type ProposeInput = {
   pick?: string;
   /** What was wrong with its last script, when it's asked again. */
   problems?: string[];
+  /** Asked for some scenes only, when nothing else in its script was wrong. */
+  fix?: SceneFix;
 };
 export type RenderJob = {
   script: Script;
@@ -68,9 +66,14 @@ export type Needs = {
   propose(input: ProposeInput): Promise<unknown>;
   /** Writes the MP4 at `out`. */
   render(job: RenderJob): Promise<void>;
-  /** Why a video can't be drawn here, as a sentence; null when it can. */
-  renderReady?(): Promise<string | null>;
+  /** Whether the video maker is on this Mac, whole. Left out, it is taken to be. */
+  kitReady?(): Promise<boolean>;
+  /** Puts the video maker on this Mac, saying how far it is from 0 to 1. */
+  setUp?(onProgress: (done: number) => void, signal: AbortSignal): Promise<void>;
 };
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** A script's wait for the agent: a long doc and a three-minute video take a while. */
 const ASK_MS = 240_000;
@@ -81,7 +84,7 @@ export function needsFrom(ctx: PluginContext): Needs {
     speak: (text) => ctx.voice.speak(text),
     voiceReady: () => ctx.voice.ready(),
     propose: async (input) => {
-      const answer = await ctx.ask(scriptPrompt(input), {
+      const answer = await ctx.ask(input.fix ? fixPrompt(input.fix) : scriptPrompt(input), {
         timeoutMs: ASK_MS,
         ...(input.pick ? { pick: input.pick } : {}),
       });
@@ -90,7 +93,8 @@ export function needsFrom(ctx: PluginContext): Needs {
       return readAnswer(answer);
     },
     render: renderWithKit(),
-    renderReady: () => kitMissing(),
+    kitReady: () => kitReady(),
+    setUp: (onProgress, signal) => setUpKit({ onProgress, signal }),
   };
 }
 
@@ -127,6 +131,10 @@ export function activate(
   let notes: string[] = [];
   let made: Made[] = [];
   let job: AbortController | null = null;
+  /** The video maker on this Mac: there, on its way (0 to 1), or why it isn't. */
+  let kit: { at: "ready" } | { at: "coming"; done: number } | { at: "failed"; why: string } =
+    needs.setUp ? { at: "coming", done: 0 } : { at: "ready" };
+  const settingUp = new AbortController();
   /** The page in front's size in characters, read once per page, for the token estimate. */
   let size: { path: string; chars: number } | null = null;
 
@@ -137,6 +145,9 @@ export function activate(
     if (!needs.render) out.push("Anur can't draw videos here yet.");
     if (narrationOn() && (!needs.speak || !needs.voiceReady))
       out.push("Anur's voice isn't here yet. Turn Narration off for a silent video.");
+    if (kit.at === "coming")
+      out.push(`Getting the video maker ready: ${String(Math.round(kit.done * 100))}%`);
+    if (kit.at === "failed") out.push(`The video maker couldn't be set up: ${kit.why}`);
     return out;
   };
 
@@ -237,6 +248,9 @@ export function activate(
       { type: "agent", key: "model" },
       { type: "setting", key: "style" },
       ...cant.map((c): PanelPiece => ({ type: "text", value: c })),
+      ...(kit.at === "failed"
+        ? [{ type: "buttons" as const, buttons: [{ action: "setup", label: "Try again" }] }]
+        : []),
       ...(page && cant.length === 0
         ? [
             {
@@ -264,6 +278,32 @@ export function activate(
     if (view.at === "ready") draw();
   }
 
+  /** Gets the video maker onto this Mac when it isn't, showing how far it is. */
+  async function setUp() {
+    const put = needs.setUp;
+    if (!put) return;
+    if (await needs.kitReady?.().catch(() => false)) {
+      kit = { at: "ready" };
+      draw();
+      return;
+    }
+    kit = { at: "coming", done: 0 };
+    draw();
+    try {
+      await put((done) => {
+        // Drawn again only when the number shown changes.
+        if (kit.at !== "coming" || Math.round(done * 100) === Math.round(kit.done * 100)) return;
+        kit = { at: "coming", done };
+        if (view.at === "ready") draw();
+      }, settingUp.signal);
+      kit = { at: "ready" };
+    } catch (e) {
+      if (settingUp.signal.aborted) return;
+      kit = { at: "failed", why: cut(e instanceof Error ? e.message : String(e), 200) };
+    }
+    if (view.at === "ready") draw();
+  }
+
   async function refresh() {
     made = await madeBefore(folder);
     draw();
@@ -284,13 +324,29 @@ export function activate(
       ...(style ? { style } : {}),
       ...(pick ? { pick } : {}),
     };
-    let checked = checkScript(await ask(input), { text, seconds });
+    // Asking again costs as long as asking: text a little too long is cut to fit instead.
+    const first = await ask(input);
+    let checked = checkScript(first, { text, seconds, clip: "near" });
     // A script that holds up but is a deck of cards is asked again too; a second one is taken as it is.
     const cards = checked.ok ? mostlyCards(checked.script) : null;
-    if ((!checked.ok || cards) && !signal.aborted) {
+    if (
+      !checked.ok &&
+      checked.scenes &&
+      isRecord(first) &&
+      isRecord(first.scenes) &&
+      !signal.aborted
+    ) {
+      // Only some scenes are wrong: just those are written again, without the document.
+      const fix = { script: first, scenes: checked.scenes, problems: checked.problems };
+      const answer = await ask({ ...input, fix });
+      const fixed = isRecord(answer) && isRecord(answer.scenes) ? answer.scenes : answer;
+      for (const id of checked.scenes)
+        if (isRecord(fixed) && isRecord(fixed[id])) first.scenes[id] = fixed[id];
+      checked = checkScript(first, { text, seconds, clip: "all" });
+    } else if ((!checked.ok || cards) && !signal.aborted) {
       const problems = checked.ok ? [cards ?? ""] : checked.problems;
-      // The second is taken with its too-long text cut to fit: a few characters don't cost the video.
-      const again = checkScript(await ask({ ...input, problems }), { text, seconds, clip: true });
+      // The second is taken with whatever is too long cut to fit.
+      const again = checkScript(await ask({ ...input, problems }), { text, seconds, clip: "all" });
       if (again.ok || !checked.ok) checked = again;
     }
     if (!checked.ok)
@@ -334,8 +390,7 @@ export function activate(
         throw new Said("Anur's voice is off. Turn it on, or turn Narration off.");
       const render = needs.render;
       if (!render) throw new Said("Anur can't draw videos here yet.");
-      const cant = await needs.renderReady?.();
-      if (cant) throw new Said(cant);
+      if (kit.at !== "ready") throw new Said("The video maker isn't ready yet.");
       show();
       const seconds = Number(ctx.setting<string>("length")) || 15;
       const script = "script" in from ? from.script : await propose(from.page, seconds, signal);
@@ -442,6 +497,7 @@ export function activate(
     void measure();
   });
   void refresh();
+  void setUp();
 
   return {
     actions: {
@@ -457,7 +513,7 @@ export function activate(
         const raw: unknown = await readFile(beside(file, ".json"), "utf8")
           .then((s) => JSON.parse(s) as unknown)
           .catch(() => null);
-        const checked = checkScript(raw, { text: "", seconds: Infinity, clip: true });
+        const checked = checkScript(raw, { text: "", seconds: Infinity, clip: "all" });
         if (!checked.ok) {
           notes = ["This video's script is gone or broken, so it can't be generated again."];
           draw();
@@ -474,6 +530,10 @@ export function activate(
         ctx.status(null);
         draw();
         return Promise.resolve(undefined);
+      },
+      setup: async () => {
+        if (kit.at === "failed") await setUp();
+        return undefined;
       },
       new: () => {
         if (view.at !== "done" || job) return Promise.resolve(undefined);
@@ -502,6 +562,7 @@ export function activate(
     },
     stop: () => {
       job?.abort();
+      settingUp.abort();
       stopPage();
     },
   };

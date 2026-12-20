@@ -5,7 +5,8 @@
   "description": "Draws the Video plugin's scenes: a script and its timings in, an MP4 out.",
   "scripts": {
     "studio": "remotion studio src/index.ts",
-    "sample": "node render.mjs sample.json out/sample.mp4"
+    "bundle": "node bundle.mjs",
+    "sample": "node bundle.mjs && node render.mjs sample.json out/sample.mp4"
   },
   "dependencies": {
     "@remotion/bundler": "4.0.549",
