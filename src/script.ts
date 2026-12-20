@@ -5,6 +5,8 @@
  * scene kinds exist is left open: each is registered with its own check.
  */
 
+import { LOOKS as DRAWN_LOOKS } from "../kit/src/look.ts";
+
 /** Spoken words a second, for both the length check and narration left off. */
 export const WORDS_PER_SECOND = 2.5;
 /** A caption is one chunk, so a chunk stays short enough to read at a glance. */
@@ -38,12 +40,12 @@ export type Relation = { from: string; to: string; how: string };
  */
 export const LAYOUTS = { map: 9, line: 7, stack: 5, ring: 8 } as const;
 export type Layout = keyof typeof LAYOUTS;
-/** The looks a video can have (the kit's look.ts draws them); one is picked per video. */
-export const LOOKS = ["glow", "night", "sun", "mint", "plain"] as const;
+/** The looks a video can have, as the kit draws them (kit/src/look.ts); one is picked per video. */
+export const LOOKS: readonly string[] = Object.keys(DRAWN_LOOKS);
 /** A look for the next video: any but the last one's, so two in a row don't look alike. */
 export function pickLook(last: string | null | undefined, random = Math.random): string {
   const rest = LOOKS.filter((l) => l !== last);
-  return rest[Math.min(rest.length - 1, Math.floor(random() * rest.length))] ?? LOOKS[0];
+  return rest[Math.min(rest.length - 1, Math.floor(random() * rest.length))] ?? "glow";
 }
 export type Understanding = {
   /** The one idea the doc is about. */

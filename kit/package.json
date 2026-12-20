@@ -6,7 +6,8 @@
   "scripts": {
     "studio": "remotion studio src/index.ts",
     "bundle": "node bundle.mjs",
-    "sample": "node bundle.mjs && node render.mjs sample.json out/sample.mp4"
+    "sample": "node bundle.mjs && node render.mjs sample.json out/sample.mp4",
+    "looks": "node preview-looks.mjs"
   },
   "dependencies": {
     "@remotion/bundler": "4.0.549",

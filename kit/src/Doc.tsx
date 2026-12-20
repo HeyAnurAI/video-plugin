@@ -10,7 +10,7 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { lookOf, type Look } from "./look";
+import { groundOf, lookOf, type Look } from "./look";
 import { PictureLayer, planPicture, ScreenLayer, type Layout, type PictureNode } from "./Picture";
 
 /**
@@ -43,31 +43,35 @@ const OK = "#2e9b5f";
 const NO = "#e03131";
 const FILL = ["#abd9fd", "#b5f1be", "#fee691", "#cfbefe", "#ffd6a9", "#ffcaca"];
 const LINE = ["#4dabf7", "#69db7c", "#fcc419", "#9775fa", "#ffa94d", "#ff8787"];
+
+/**
+ * What a card draws with, from the video's look and the ground it stands on:
+ * the look's colours, and ink that shows on that ground (light on a dark one).
+ */
+type Tones = {
+  fills: string[];
+  lines: string[];
+  dark: boolean;
+  /** For what is drawn straight on the ground; `paper` is what goes on ink. */
+  ink: string;
+  paper: string;
+  /** Ink, quieter: what isn't lit yet, and a thin rule. */
+  soft: string;
+  rule: string;
+};
+const tonesOf = (fills: string[], lines: string[], dark: boolean): Tones => ({
+  fills,
+  lines,
+  dark,
+  ink: dark ? "#fff" : INK,
+  paper: dark ? INK : "#fff",
+  soft: dark ? "rgb(255 255 255 / .6)" : "rgb(28 28 26 / .55)",
+  rule: dark ? "rgb(255 255 255 / .4)" : "rgb(28 28 26 / .35)",
+});
+const TonesNow = React.createContext<Tones>(tonesOf(FILL, LINE, false));
+const useTones = () => React.useContext(TonesNow);
 const FONT = '"Avenir Next", Avenir, "Helvetica Neue", Arial, sans-serif';
 const HAND = '"Bradley Hand", "Marker Felt", "Chalkboard SE", cursive';
-const BG: Record<string, string> = {
-  night: "radial-gradient(circle at 50% 35%, #26345a 0%, #0f1729 72%)",
-  sun: "#ffd6a9",
-  lav: "linear-gradient(135deg, #cfbefe 0%, #ffd6a9 100%)",
-  sky: "linear-gradient(135deg, #cfbefe 0%, #abd9fd 100%)",
-  mint: "linear-gradient(135deg, #b5f1be 0%, #abd9fd 100%)",
-  glow: "radial-gradient(circle at 28% 38%, #abd9fd 0%, transparent 45%), radial-gradient(circle at 74% 62%, #cfbefe 0%, transparent 50%), radial-gradient(circle at 50% 112%, #fee691 0%, transparent 45%), #faf9f6",
-  paper: "radial-gradient(#dad9d6 1.5px, transparent 1.5px) 0 0 / 32px 32px, #fdfcf8",
-};
-const KIND_BG: Record<string, string> = {
-  define: "night",
-  parts: "glow",
-  flow: "sky",
-  chain: "night",
-  versus: "lav",
-  change: "sun",
-  number: "mint",
-  chart: "sky",
-  analogy: "sky",
-  myth: "night",
-  case: "glow",
-};
-
 /** Seconds since this scene began. */
 const useT = () => useCurrentFrame() / useVideoConfig().fps;
 /** 0 to 1 from `at`, over `d` seconds, slowing in. */
@@ -230,23 +234,26 @@ const Tag: React.FC<{
   size?: number;
   tilt?: number;
   children: React.ReactNode;
-}> = ({ bg = INK, color = "#fff", size = 21, tilt = -3, children }) => (
-  <span
-    style={{
-      display: "inline-block",
-      fontSize: size,
-      padding: "7px 16px",
-      borderRadius: 10,
-      background: bg,
-      color,
-      transform: `rotate(${tilt}deg)`,
-      boxShadow: "0 8px 20px rgb(0 0 0 / .2)",
-      whiteSpace: "nowrap",
-    }}
-  >
-    {children}
-  </span>
-);
+}> = ({ bg, color, size = 21, tilt = -3, children }) => {
+  const g = useTones();
+  return (
+    <span
+      style={{
+        display: "inline-block",
+        fontSize: size,
+        padding: "7px 16px",
+        borderRadius: 10,
+        background: bg ?? g.ink,
+        color: color ?? g.paper,
+        transform: `rotate(${tilt}deg)`,
+        boxShadow: "0 8px 20px rgb(0 0 0 / .2)",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {children}
+    </span>
+  );
+};
 
 const card: React.CSSProperties = {
   background: "#fff",
@@ -262,17 +269,24 @@ const cardHead: React.CSSProperties = {
   color: "#5e5e5a",
   fontWeight: 700,
 };
+// A row always sits on a white card or a pale bar, so its words are ink whatever the ground.
 const rowStyle: React.CSSProperties = {
   display: "flex",
   justifyContent: "space-between",
   alignItems: "center",
   fontSize: 30,
   padding: "10px 0",
+  color: INK,
 };
-const mark: React.CSSProperties = { background: FILL[2], borderRadius: 10, padding: "0 10px" };
 
 /** Text with what follows its last arrow or equals sign marked, as the value that changed. */
 const Marked: React.FC<{ text: string }> = ({ text }) => {
+  const g = useTones();
+  const mark: React.CSSProperties = {
+    background: g.fills[2],
+    borderRadius: 10,
+    padding: "0 10px",
+  };
   const m = /^(.*(?:→|->|=)\s*)(.+)$/.exec(text);
   return m ? (
     <>
@@ -287,16 +301,17 @@ const Marked: React.FC<{ text: string }> = ({ text }) => {
 type P = { s: Scene; p: [number, number, number] };
 
 const Define: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   // One size for all three, so none reads as the lesser answer before it falls.
   const size = Math.min(fit(s.is, 30, 330), fit(s.isnt[0], 30, 290), fit(s.isnt[1], 30, 290));
   return (
     <>
       <El x={140} y={150} w={1000} at={p[0]}>
-        <Pill bg={FILL[0]} size={fit(s.term, 54, 820)} pad="22px 44px">
+        <Pill bg={g.fills[0]} size={fit(s.term, 54, 820)} pad="22px 44px">
           {s.term}
         </Pill>
       </El>
-      <Lines lines={[{ d: "M640 262 L640 388", at: p[2], color: FILL[0] ?? "#fff" }]} />
+      <Lines lines={[{ d: "M640 262 L640 388", at: p[2], color: g.fills[0] ?? "#fff" }]} />
       <El x={40} y={400} w={360} at={p[1]} how="rise" off={p[2]}>
         <Pill size={size}>{s.isnt[0]}</Pill>
       </El>
@@ -311,6 +326,7 @@ const Define: React.FC<P> = ({ s, p }) => {
 };
 
 const Parts: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const parts: string[] = s.parts;
   const gap = parts.length > 3 ? 104 : 132;
   const ys = parts.map((_, i) => 322 + (i - (parts.length - 1) / 2) * gap);
@@ -322,11 +338,11 @@ const Parts: React.FC<P> = ({ s, p }) => {
         lines={ys.map((y, i) => ({
           d: `M470 322 C580 322 580 ${y} 690 ${y}`,
           at: at(i),
-          color: LINE[i % LINE.length] ?? INK,
+          color: g.lines[i % g.lines.length] ?? g.ink,
         }))}
       />
       <El x={60} y={285} w={400} at={p[0]} align="right">
-        <Pill bg={INK} color="#fff" size={fit(s.whole, 34, 300)}>
+        <Pill bg={g.ink} color={g.paper} size={fit(s.whole, 34, 300)}>
           {s.whole}
         </Pill>
       </El>
@@ -340,7 +356,7 @@ const Parts: React.FC<P> = ({ s, p }) => {
           how="left"
           align="left"
         >
-          <Pill bg={FILL[i % FILL.length]} size={fit(name, 32, 420)}>
+          <Pill bg={g.fills[i % g.fills.length]} size={fit(name, 32, 420)}>
             {name}
           </Pill>
         </El>
@@ -350,6 +366,7 @@ const Parts: React.FC<P> = ({ s, p }) => {
 };
 
 const Flow: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const t = useT();
   const steps: string[] = s.steps;
   const key: number = s.key;
@@ -363,7 +380,7 @@ const Flow: React.FC<P> = ({ s, p }) => {
         lines={steps.slice(1).map((_, i) => ({
           d: `M${60 + (i + 1) * W - 18} 322 L${60 + (i + 1) * W + 18} 322`,
           at: Math.min(lit(i + 1), p[2]),
-          color: INK,
+          color: g.ink,
           d2: 0.3,
         }))}
       />
@@ -383,9 +400,9 @@ const Flow: React.FC<P> = ({ s, p }) => {
             <Pill
               size={fit(name, 30, W - 84)}
               pad="13px 22px"
-              bg={hot ? INK : on ? "#fff" : "transparent"}
-              color={hot ? "#fff" : on ? INK : "rgb(28 28 26 / .55)"}
-              style={on ? {} : { boxShadow: "inset 0 0 0 3px rgb(28 28 26 / .35)" }}
+              bg={hot ? g.ink : on ? "#fff" : "transparent"}
+              color={hot ? g.paper : on ? INK : g.soft}
+              style={on ? {} : { boxShadow: `inset 0 0 0 3px ${g.rule}` }}
             >
               {name}
             </Pill>
@@ -402,6 +419,7 @@ const Flow: React.FC<P> = ({ s, p }) => {
 };
 
 const Chain: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const links: { name: string; change: string }[] = s.links;
   const cw = links.length === 2 ? 400 : 300;
   const gap = 110;
@@ -417,7 +435,7 @@ const Chain: React.FC<P> = ({ s, p }) => {
           return {
             d: `M${from} 320 L${to} 320 M${to - 16} 304 L${to} 320 L${to - 16} 336`,
             at: p[i + 1] ?? p[2],
-            color: FILL[2] ?? "#fff",
+            color: g.fills[2] ?? "#fff",
           };
         })}
       />
@@ -443,6 +461,7 @@ const Chain: React.FC<P> = ({ s, p }) => {
 };
 
 const Versus: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const t = useT();
   const side = (c: { name: string; rows: { label: string; value: string }[] }, marked: boolean) => (
     <div style={card}>
@@ -454,7 +473,12 @@ const Versus: React.FC<P> = ({ s, p }) => {
             ...rowStyle,
             borderTop: i ? "2px solid #f0efec" : 0,
             ...(marked && i === c.rows.length - 1 && ease(t, p[2], 0.3) > 0.5
-              ? { background: FILL[2], borderRadius: 12, padding: "10px 12px", margin: "0 -12px" }
+              ? {
+                  background: g.fills[2],
+                  borderRadius: 12,
+                  padding: "10px 12px",
+                  margin: "0 -12px",
+                }
               : {}),
           }}
         >
@@ -480,6 +504,7 @@ const Versus: React.FC<P> = ({ s, p }) => {
 };
 
 const Change: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const before: { label: string; value?: string }[] = s.before;
   const after: { label: string; value?: string }[] = s.after;
   const h = 110 + (after.length + 1) * 62 + 44;
@@ -528,7 +553,7 @@ const Change: React.FC<P> = ({ s, p }) => {
         <div
           style={{
             ...rowStyle,
-            background: FILL[2],
+            background: g.fills[2],
             borderRadius: 12,
             padding: "10px 12px",
             fontSize: fit(s.gain.label + (s.gain.value ?? ""), 30, 400),
@@ -544,6 +569,7 @@ const Change: React.FC<P> = ({ s, p }) => {
 
 /** A few numbers side by side: the bars grow in turn, then the one that matters stands out. */
 const Chart: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const t = useT();
   const bars: { label: string; value: number; show?: string }[] = s.bars;
   const most = Math.max(...bars.map((b) => Math.abs(b.value)), 1e-9);
@@ -555,7 +581,7 @@ const Chart: React.FC<P> = ({ s, p }) => {
       <El x={90} y={70} w={900} at={p[0]} align="left">
         <Tag>{s.title}</Tag>
       </El>
-      <Lines lines={[{ d: "M190 522 L1090 522", at: p[0] + 0.1, color: INK, width: 5 }]} />
+      <Lines lines={[{ d: "M190 522 L1090 522", at: p[0] + 0.1, color: g.ink, width: 5 }]} />
       {bars.map((b, i) => {
         const x = 200 + gap + i * (w + gap);
         const at = p[1] + i * 0.14;
@@ -571,9 +597,9 @@ const Chart: React.FC<P> = ({ s, p }) => {
                 width: w,
                 height: h,
                 borderRadius: "16px 16px 0 0",
-                background: key && told > 0.5 ? LINE[0] : FILL[i % FILL.length],
+                background: key && told > 0.5 ? g.lines[0] : g.fills[i % g.fills.length],
                 boxShadow: "0 10px 26px rgb(0 0 0 / .12)",
-                opacity: t < at ? 0 : 1 - (key ? 0 : 0.5 * told),
+                opacity: t < at ? 0 : 1 - (key ? 0 : 0.3 * told),
               }}
             />
             <div
@@ -584,7 +610,7 @@ const Chart: React.FC<P> = ({ s, p }) => {
                 top: 520 - h - 50,
                 textAlign: "center",
                 fontSize: 32,
-                opacity: ease(t, at + 0.35, 0.2) * (1 - (key ? 0 : 0.5 * told)),
+                opacity: ease(t, at + 0.35, 0.2) * (1 - (key ? 0 : 0.3 * told)),
               }}
             >
               {b.show ?? String(b.value)}
@@ -611,6 +637,7 @@ const Chart: React.FC<P> = ({ s, p }) => {
 };
 
 const NumberScene: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const t = useT();
   // A number in the value counts up to itself.
   const m = /^(\D*)(\d+(?:\.\d+)?)(.*)$/.exec(String(s.value));
@@ -651,6 +678,7 @@ const NumberScene: React.FC<P> = ({ s, p }) => {
 };
 
 const Analogy: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const t = useT();
   const ys = [178, 308, 438];
   const col: React.CSSProperties = {
@@ -665,7 +693,7 @@ const Analogy: React.FC<P> = ({ s, p }) => {
         lines={ys.map((y, i) => ({
           d: `M486 ${y + 37} L794 ${y + 37}`,
           at: p[2] + 0.2 + i * 0.25,
-          color: INK,
+          color: g.ink,
         }))}
       />
       <El x={200} y={110} w={280} at={p[0]} how="rise">
@@ -696,8 +724,8 @@ const Analogy: React.FC<P> = ({ s, p }) => {
             <Pill
               block
               size={fit(name, 30, 220)}
-              bg={key ? INK : FILL[i % FILL.length]}
-              color={key ? "#fff" : INK}
+              bg={key ? g.ink : g.fills[i % g.fills.length]}
+              color={key ? g.paper : INK}
             >
               {name}
             </Pill>
@@ -709,6 +737,7 @@ const Analogy: React.FC<P> = ({ s, p }) => {
 };
 
 const Myth: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const t = useT();
   return (
     <>
@@ -741,7 +770,7 @@ const Myth: React.FC<P> = ({ s, p }) => {
         </Tag>
       </El>
       <El x={140} y={360} w={1000} at={p[2]} how="rise">
-        <Pill bg={FILL[1]} size={fit(s.truth, 46, 840)} pad="20px 40px">
+        <Pill bg={g.fills[1]} size={fit(s.truth, 46, 840)} pad="20px 40px">
           {s.truth}
         </Pill>
       </El>
@@ -753,6 +782,7 @@ const Myth: React.FC<P> = ({ s, p }) => {
 };
 
 const Case: React.FC<P> = ({ s, p }) => {
+  const g = useTones();
   const t = useT();
   const items: { name: string; on?: boolean }[] = s.items;
   const xs = items.map((_, i) => 640 + (i - (items.length - 1) / 2) * 170);
@@ -773,7 +803,7 @@ const Case: React.FC<P> = ({ s, p }) => {
             ...xs.map((x, i) => ({
               d: figure(x),
               at: p[0] + i * 0.18,
-              color: items[i]?.on ? INK : sorted > 0.5 ? "#868e96" : INK,
+              color: items[i]?.on ? g.ink : sorted > 0.5 ? "#868e96" : g.ink,
               width: 5,
               d2: 0.9,
             })),
@@ -783,14 +813,19 @@ const Case: React.FC<P> = ({ s, p }) => {
                     {
                       d: `M${x - 34} 346 q17 -12 34 0 t34 0`,
                       at: p[1] + i * 0.12,
-                      color: LINE[0] ?? INK,
+                      color: g.lines[0] ?? g.ink,
                       width: 7,
                       d2: 0.4,
                     },
                   ]
                 : [],
             ),
-            { d: "M640 396 q-12 36 8 70 m-20 -12 l20 14 l12 -22", at: p[2], color: INK, width: 5 },
+            {
+              d: "M640 396 q-12 36 8 70 m-20 -12 l20 14 l12 -22",
+              at: p[2],
+              color: g.ink,
+              width: 5,
+            },
           ]}
         />
         <El x={90} y={104} w={700} at={p[0]} how="rise" align="left">
@@ -833,7 +868,7 @@ const Case: React.FC<P> = ({ s, p }) => {
               placeItems: "center",
               fontSize: 32,
               margin: "0 auto",
-              background: it.on && sorted > 0.5 ? LINE[0] : "#fff",
+              background: it.on && sorted > 0.5 ? g.lines[0] : "#fff",
               color: it.on && sorted > 0.5 ? "#fff" : INK,
               boxShadow: "0 10px 26px rgb(0 0 0 / .14)",
             }}
@@ -846,7 +881,7 @@ const Case: React.FC<P> = ({ s, p }) => {
               fontSize: 19,
               fontWeight: 700,
               opacity: sorted,
-              color: it.on ? "#1c7ed6" : INK,
+              color: it.on ? (g.dark ? g.fills[0] : "#1c7ed6") : g.ink,
             }}
           >
             {it.on ? s.on : s.off}
@@ -957,12 +992,14 @@ export const Doc: React.FC<DocProps> = ({ script, timeline, audio }) => {
   );
   const plan = planPicture(nodes, beats, script.scenes);
   // Beats next to each other on the same staying scene are one stretch of it.
-  const runs: { kind: string; beats: Beat[]; first: number }[] = [];
+  const runs: { kind: string; on: string; beats: Beat[]; first: number }[] = [];
   beats.forEach((b, i) => {
     const kind = script.scenes[b.id]?.kind ?? "";
+    // A phone and a window next to each other are two screens, not one.
+    const on = String(script.scenes[b.id]?.on ?? "");
     const last = runs[runs.length - 1];
-    if (last && STAYS.has(kind) && last.kind === kind) last.beats.push(b);
-    else runs.push({ kind, beats: [b], first: i });
+    if (last && STAYS.has(kind) && last.kind === kind && last.on === on) last.beats.push(b);
+    else runs.push({ kind, on, beats: [b], first: i });
   });
   return (
     <AbsoluteFill style={{ background: INK }}>
@@ -1000,6 +1037,7 @@ export const Doc: React.FC<DocProps> = ({ script, timeline, audio }) => {
               </Stay>
             ) : (
               <Beat
+                look={look}
                 beat={b}
                 scene={script.scenes[b.id]}
                 lead={lead}
@@ -1059,17 +1097,20 @@ const Stay: React.FC<{
         }}
       >
         {children}
-        {/* What the camera leaves at the foot fades out under the narrator's words. */}
-        <div
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 190,
-            background: `linear-gradient(to bottom, rgb(${look.fade} / 0) 0%, rgb(${look.fade} / .96) 55%)`,
-          }}
-        />
+        {/* What the camera leaves at the foot of a picture fades out under the narrator's words;
+            a phone or a window ends above them, so it needs none. */}
+        {kind === "picture" ? (
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 190,
+              background: `linear-gradient(to bottom, rgb(${look.fade} / 0) 0%, rgb(${look.fade} / .96) 55%)`,
+            }}
+          />
+        ) : null}
         {now ? <Caption chunks={chunks} dark={look.dark} /> : null}
       </div>
     </AbsoluteFill>
@@ -1077,18 +1118,18 @@ const Stay: React.FC<{
 };
 
 const Beat: React.FC<{
+  look: Look;
   beat: Beat;
   scene: Scene | undefined;
   lead: number;
   fade: boolean;
   /** The last scene holds; any other lets go of what it shows before the next comes in. */
   last: boolean;
-}> = ({ beat, scene, lead, fade, last }) => {
+}> = ({ look, beat, scene, lead, fade, last }) => {
   const t = useT();
   const frame = useCurrentFrame();
-  const look =
-    scene?.kind === "case" && scene.drawn ? "paper" : (KIND_BG[scene?.kind ?? ""] ?? "glow");
-  const dark = look === "night";
+  const on = groundOf(look, scene?.kind ?? "", scene?.kind === "case" && scene.drawn === true);
+  const dark = on.dark;
   // Chunk times from this scene's own start.
   const chunks = beat.chunks.map((c) => ({
     ...c,
@@ -1099,7 +1140,7 @@ const Beat: React.FC<{
   // Gone within a quarter second of its last word, so two scenes' words never overlap.
   const leaving = last ? 0 : ease(t, beat.end - beat.start + lead + 0.05, 0.2);
   return (
-    <AbsoluteFill style={{ background: BG[look], opacity: fade ? ease(t, 0, 0.3) : 1 }}>
+    <AbsoluteFill style={{ background: on.ground, opacity: fade ? ease(t, 0, 0.3) : 1 }}>
       {/* Made anew for every frame: a browser tab keeps how it last drew a moving thing, and each
           tab last drew a different moment, so kept drawings show as flicker between frames. */}
       <div
@@ -1116,7 +1157,9 @@ const Beat: React.FC<{
           opacity: 1 - leaving,
         }}
       >
-        {Draw && scene ? <Draw s={scene} p={phases(chunks, 0.05)} /> : null}
+        <TonesNow.Provider value={tonesOf(look.fills, look.lines, dark)}>
+          {Draw && scene ? <Draw s={scene} p={phases(chunks, 0.05)} /> : null}
+        </TonesNow.Provider>
         <Caption chunks={chunks} dark={dark} />
       </div>
     </AbsoluteFill>
