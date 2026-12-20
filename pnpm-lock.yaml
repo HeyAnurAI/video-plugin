@@ -186,8 +186,8 @@ importers:
   .:
     devDependencies:
       '@anur/plugin-api':
-        specifier: github:HeyAnurAI/plugin-api#v6.0.0
-        version: git+https://github.com/HeyAnurAI/plugin-api.git#c319ad81a644c0a6c55520ce3910a26142c92788
+        specifier: github:HeyAnurAI/plugin-api#v6.1.0
+        version: git+https://github.com/HeyAnurAI/plugin-api.git#eb24de602c8d857c63587fb610b8c57acfa37a9b
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -203,9 +203,9 @@ importers:
 
 packages:
 
-  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#c319ad81a644c0a6c55520ce3910a26142c92788':
-    resolution: {commit: c319ad81a644c0a6c55520ce3910a26142c92788, repo: https://github.com/HeyAnurAI/plugin-api.git, type: git}
-    version: 6.0.0
+  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#eb24de602c8d857c63587fb610b8c57acfa37a9b':
+    resolution: {commit: eb24de602c8d857c63587fb610b8c57acfa37a9b, repo: https://github.com/HeyAnurAI/plugin-api.git, type: git}
+    version: 6.1.0
 
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
@@ -615,7 +615,7 @@ packages:
 
 snapshots:
 
-  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#c319ad81a644c0a6c55520ce3910a26142c92788':
+  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#eb24de602c8d857c63587fb610b8c57acfa37a9b':
     dependencies:
       zod: 4.6.7
 
