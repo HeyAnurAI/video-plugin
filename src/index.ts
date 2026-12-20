@@ -12,7 +12,7 @@ import type {
   PluginContext,
   PluginInstance,
   PluginPage,
-} from "../../../packages/core/src/index.ts";
+} from "@anur/plugin-api";
 import { captions } from "./captions.ts";
 import {
   GAPS,

@@ -1,6 +1,6 @@
 /**
  * The video maker: a folder on this Mac that draws a script's scenes into an
- * MP4 (`plugins/video/kit`). It runs as its own program, so a long render
+ * MP4 (`kit/` in this repo). It runs as its own program, so a long render
  * never holds the app up, and says how far it is line by line.
  */
 import { spawn } from "node:child_process";
