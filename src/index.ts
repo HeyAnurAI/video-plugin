@@ -23,11 +23,12 @@ import { estimateTokens, fixPrompt, readAnswer, scriptPrompt, type SceneFix } fr
 import { renderWithKit } from "./render.ts";
 import { registerKinds } from "./scenes.ts";
 import { kitReady, setUpKit } from "./setup.ts";
-import { checkScript, mostlyCards, type Script } from "./script.ts";
+import { checkScript, mostlyCards, pickLook, type Script } from "./script.ts";
 import {
   beside,
   clock,
   defaultBase,
+  lookOf,
   madeBefore,
   newVideoPath,
   pageName,
@@ -130,7 +131,13 @@ export const UNDO_MS = 8000;
 
 export function activate(
   ctx: PluginContext,
-  opts: { needs?: Partial<Needs>; base?: string; undoMs?: number } = {},
+  opts: {
+    needs?: Partial<Needs>;
+    base?: string;
+    undoMs?: number;
+    /** Picks the look; chance, unless a test says. */
+    random?: () => number;
+  } = {},
 ): PluginInstance {
   const needs = opts.needs ?? needsFrom(ctx);
   registerKinds();
@@ -428,7 +435,9 @@ export function activate(
       throw new Said(
         ["Your agent's script didn't hold up, twice:", ...checked.problems].join("\n"),
       );
-    return checked.script;
+    // Its look is Anur's pick, not the agent's: any but the last video's here.
+    const last = made[0] ? await lookOf(made[0].file) : null;
+    return { ...checked.script, look: pickLook(last, opts.random) };
   }
 
   /** Makes a video: from a new script for the page in front, or again from a saved one into `out`. */

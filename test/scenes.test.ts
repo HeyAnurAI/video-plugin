@@ -8,7 +8,7 @@ import {
   KINDS,
   registerKinds,
 } from "../src/scenes.ts";
-import { checkScript, clearSceneKinds, mostlyCards } from "../src/script.ts";
+import { checkScript, clearSceneKinds, LOOKS, mostlyCards, pickLook } from "../src/script.ts";
 
 const kind = (name: string) => {
   const k = KINDS.find((x) => x.kind === name);
@@ -66,7 +66,7 @@ describe("the video's scene kinds", () => {
     const list = catalogue();
     for (const k of KINDS) expect(list).toContain(`${k.kind}: `);
     // The two that stay come first, then the ten cards.
-    expect(list.split("\n")).toHaveLength(12);
+    expect(list.split("\n")).toHaveLength(13);
     expect(list.startsWith("picture: ")).toBe(true);
     const prompt = scriptPrompt({ page: "Billing.md", text: "Seats cost $8.", seconds: 15 });
     expect(prompt).toContain("15-second video");
@@ -163,7 +163,9 @@ describe("the scenes that stay", () => {
         [{ tap: 2 }],
       ]),
     ).toBeNull();
-    expect(screen([[{ video: "x" }]])).toMatch(/one of you, agent, card, button, tap, tag/);
+    expect(screen([[{ video: "x" }]])).toMatch(
+      /one of you, agent, card, button, tap, tag, head, line, field/,
+    );
     expect(screen([[{ button: "x".repeat(23) }]])).toMatch(/at most 18 characters/);
     expect(screen([[], []])).toBe("Nothing happens in it: put something on the screen.");
   });
@@ -246,6 +248,78 @@ describe("the scenes that stay", () => {
     };
     expect(checkScene(kind("myth"), myth, "all")).toBeNull();
     expect(myth.belief).toBe("The model is the clever part…");
+  });
+
+  it("lays the parts out as a map, a line, a stack or a ring, and holds each to its size", () => {
+    clearSceneKinds();
+    registerKinds();
+    const script = (layout: unknown, n: number, extra: object = {}): unknown => ({
+      version: 1,
+      title: "Launch",
+      understanding: {
+        idea: "i",
+        layout,
+        parts: Array.from({ length: n }, (_, i) => ({
+          id: `p${String(i)}`,
+          name: "Step",
+          ...extra,
+        })),
+        relations: [],
+        mistaken: "m",
+      },
+      beats: [{ id: "b1", chunks: ["One two three."] }],
+      scenes: { b1: { kind: "picture", steps: [{ show: ["p0", "p1"] }] } },
+    });
+    const doc = { text: "", seconds: 60 };
+    // Off a map a part needs no cell: its place is its turn in the list.
+    for (const layout of ["line", "stack", "ring", "Line"])
+      expect(checkScript(script(layout, 3), doc)).toMatchObject({ ok: true });
+    // On a map it does, and a picture of parts with none is refused.
+    expect(checkScript(script("map", 3), doc)).toMatchObject({ ok: false });
+    const odd = checkScript(script("spiral", 3), doc);
+    expect(odd.ok ? [] : odd.problems).toContain(
+      '"understanding.layout" is map, line, stack or ring.',
+    );
+    expect(checkScript(script("stack", 6), doc)).toMatchObject({
+      ok: false,
+      problems: ["A stack holds 5 parts at most; this has 6."],
+    });
+    // A date on a line is short; too long, it is sent back, or cut when clipping.
+    const long = script("line", 2, { when: "the first quarter of 2026" });
+    expect(checkScript(long, doc)).toMatchObject({ ok: false });
+    expect(checkScript(long, { ...doc, clip: "all" })).toMatchObject({ ok: true });
+  });
+
+  it("takes a chart of numbers and a window's page, and picks a look other than the last", () => {
+    const mon = { label: "Mon", value: 120 };
+    const chart = {
+      kind: "chart",
+      title: "Orders by day",
+      bars: [mon, { label: "Thu", value: 210, show: "210" }],
+      key: 1,
+    };
+    expect(checkScene(kind("chart"), chart)).toBeNull();
+    expect(checkScene(kind("chart"), { ...chart, bars: [mon] })).toMatch(/must list 2 to 6/);
+    expect(
+      checkScene(kind("chart"), { ...chart, bars: [mon, { label: "Tue", value: "many" }] }),
+    ).toBe('"bars[1].value" must be a number, zero or more.');
+    const page = (steps: unknown, on: unknown = "window") =>
+      checkScreen({ kind: "screen", on, steps }, about);
+    expect(
+      page([
+        [{ head: "Your order" }],
+        [{ line: "Two mugs" }, { field: ["Total", "$38.00"] }],
+        [{ button: "Pay" }],
+      ]),
+    ).toBeNull();
+    expect(page([[{ field: ["Total"] }]])).toMatch(/a name of at most 16 characters and its value/);
+    expect(page([[{ head: "x" }]], "watch")).toBe('"on" is phone or window.');
+    for (const last of [...LOOKS, null, "gone"])
+      for (const r of [0, 0.5, 0.999]) {
+        const next = pickLook(last, () => r);
+        expect(LOOKS).toContain(next);
+        expect(next).not.toBe(last);
+      }
   });
 
   it("places parts on the grid, one to a cell, and counts a deck of cards", () => {
