@@ -45,7 +45,7 @@
       "key": "model",
       "label": "Model",
       "panel": true,
-      "default": ""
+      "default": "{\"picks\":[{\"id\":\"effort\",\"value\":\"low\"}]}"
     },
     {
       "type": "text",
