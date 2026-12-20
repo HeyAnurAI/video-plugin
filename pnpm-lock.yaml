@@ -187,10 +187,10 @@ importers:
     devDependencies:
       '@anur/plugin-api':
         specifier: github:HeyAnurAI/plugin-api#v6.2.0
-        version: git+https://github.com/HeyAnurAI/plugin-api.git#10dd88206dd26bb96922fca8af93b5610eb5ca4f
+        version: git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb
       '@anur/plugin-tools':
         specifier: github:HeyAnurAI/plugin-tools#v1.0.0
-        version: https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/fc900507ba169547a45fa4747516e3dc9808f54b
+        version: https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -203,12 +203,12 @@ importers:
 
 packages:
 
-  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#10dd88206dd26bb96922fca8af93b5610eb5ca4f':
-    resolution: {commit: 10dd88206dd26bb96922fca8af93b5610eb5ca4f, repo: https://github.com/HeyAnurAI/plugin-api.git, type: git}
+  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb':
+    resolution: {commit: c694164a777a7e9351f5bec41b2ddbbfeb437bfb, repo: https://github.com/HeyAnurAI/plugin-api.git, type: git}
     version: 6.2.0
 
-  '@anur/plugin-tools@https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/fc900507ba169547a45fa4747516e3dc9808f54b':
-    resolution: {gitHosted: true, integrity: sha512-JfUew+syFANU3e3PuqXsZY9SIfPtf6bip5E3aUpPgzDeznmhGFHvj00l/+b9Rq11H1GoCh5WjrEFqP/Z+2CubA==, tarball: https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/fc900507ba169547a45fa4747516e3dc9808f54b}
+  '@anur/plugin-tools@https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23':
+    resolution: {gitHosted: true, integrity: sha512-tf7rRLJ1/EVIAyz9Cil18QhedG5rzTOb2krsR1bBPgo6E53++9Cg1+WLJJk6BwQWDL2k0yhx4u44REyS96A1sw==, tarball: https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23}
     version: 1.0.0
     hasBin: true
 
@@ -620,11 +620,11 @@ packages:
 
 snapshots:
 
-  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#10dd88206dd26bb96922fca8af93b5610eb5ca4f':
+  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb':
     dependencies:
       zod: 4.6.7
 
-  '@anur/plugin-tools@https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/fc900507ba169547a45fa4747516e3dc9808f54b':
+  '@anur/plugin-tools@https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23':
     dependencies:
       rolldown: 1.5.0
 
