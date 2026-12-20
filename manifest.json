@@ -5,7 +5,9 @@
   "version": "0.2.1",
   "apiVersion": 5,
   "kind": "standard",
-  "platforms": ["mac"],
+  "platforms": [
+    "mac"
+  ],
   "panel": {
     "name": "Video",
     "icon": "video"
@@ -45,7 +47,7 @@
       "key": "model",
       "label": "Model",
       "panel": true,
-      "default": ""
+      "default": "{\"picks\":[{\"id\":\"effort\",\"value\":\"low\"}]}"
     },
     {
       "type": "text",
