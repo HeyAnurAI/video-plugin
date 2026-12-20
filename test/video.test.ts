@@ -366,7 +366,7 @@ describe("the video plugin's panel", () => {
       "Onboarding Plan.mp4",
       "Onboarding Plan.vtt",
     ]);
-    expect(h.buttons()).toEqual(["Show in Finder", "Generate again", "Delete video", "New video"]);
+    expect(h.buttons()).toEqual(["Show in Finder", "Generate again", "New video", "Delete video"]);
     const media = h.last().find((x) => x.type === "media");
     await p.actions?.reveal?.();
     expect(h.runs).toEqual([["open", "-R", media?.type === "media" ? media.file : ""]]);
@@ -558,7 +558,7 @@ describe("the video plugin's panel", () => {
       label: "The first five minutes",
     });
     // New video goes back to the options for the page in front, the list still under them.
-    expect(h.buttons()).toEqual(["Show in Finder", "Generate again", "Delete video", "New video"]);
+    expect(h.buttons()).toEqual(["Show in Finder", "Generate again", "New video", "Delete video"]);
     await p.actions?.new?.();
     expect(h.buttons()).toEqual(["Generate video"]);
     expect(h.has("media")).toBe(false);
