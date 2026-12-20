@@ -7,12 +7,7 @@
  */
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type {
-  PanelPiece,
-  PluginContext,
-  PluginInstance,
-  PluginPage,
-} from "@anur/plugin-api";
+import type { PanelPiece, PluginContext, PluginInstance, PluginPage } from "@anur/plugin-api";
 import { captions } from "./captions.ts";
 import {
   GAPS,
@@ -24,7 +19,7 @@ import {
   wavSeconds,
   type Timeline,
 } from "./narration.ts";
-import { estimateTokens, readAnswer, scriptPrompt } from "./propose.ts";
+import { estimateTokens, fixPrompt, readAnswer, scriptPrompt, type SceneFix } from "./propose.ts";
 import { kitMissing, renderWithKit } from "./render.ts";
 import { registerKinds } from "./scenes.ts";
 import { checkScript, mostlyCards, type Script } from "./script.ts";
@@ -48,6 +43,8 @@ export type ProposeInput = {
   pick?: string;
   /** What was wrong with its last script, when it's asked again. */
   problems?: string[];
+  /** Asked for some scenes only, when nothing else in its script was wrong. */
+  fix?: SceneFix;
 };
 export type RenderJob = {
   script: Script;
@@ -72,6 +69,9 @@ export type Needs = {
   renderReady?(): Promise<string | null>;
 };
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
 /** A script's wait for the agent: a long doc and a three-minute video take a while. */
 const ASK_MS = 240_000;
 
@@ -81,7 +81,7 @@ export function needsFrom(ctx: PluginContext): Needs {
     speak: (text) => ctx.voice.speak(text),
     voiceReady: () => ctx.voice.ready(),
     propose: async (input) => {
-      const answer = await ctx.ask(scriptPrompt(input), {
+      const answer = await ctx.ask(input.fix ? fixPrompt(input.fix) : scriptPrompt(input), {
         timeoutMs: ASK_MS,
         ...(input.pick ? { pick: input.pick } : {}),
       });
@@ -284,13 +284,29 @@ export function activate(
       ...(style ? { style } : {}),
       ...(pick ? { pick } : {}),
     };
-    let checked = checkScript(await ask(input), { text, seconds });
+    // Asking again costs as long as asking: text a little too long is cut to fit instead.
+    const first = await ask(input);
+    let checked = checkScript(first, { text, seconds, clip: "near" });
     // A script that holds up but is a deck of cards is asked again too; a second one is taken as it is.
     const cards = checked.ok ? mostlyCards(checked.script) : null;
-    if ((!checked.ok || cards) && !signal.aborted) {
+    if (
+      !checked.ok &&
+      checked.scenes &&
+      isRecord(first) &&
+      isRecord(first.scenes) &&
+      !signal.aborted
+    ) {
+      // Only some scenes are wrong: just those are written again, without the document.
+      const fix = { script: first, scenes: checked.scenes, problems: checked.problems };
+      const answer = await ask({ ...input, fix });
+      const fixed = isRecord(answer) && isRecord(answer.scenes) ? answer.scenes : answer;
+      for (const id of checked.scenes)
+        if (isRecord(fixed) && isRecord(fixed[id])) first.scenes[id] = fixed[id];
+      checked = checkScript(first, { text, seconds, clip: "all" });
+    } else if ((!checked.ok || cards) && !signal.aborted) {
       const problems = checked.ok ? [cards ?? ""] : checked.problems;
-      // The second is taken with its too-long text cut to fit: a few characters don't cost the video.
-      const again = checkScript(await ask({ ...input, problems }), { text, seconds, clip: true });
+      // The second is taken with whatever is too long cut to fit.
+      const again = checkScript(await ask({ ...input, problems }), { text, seconds, clip: "all" });
       if (again.ok || !checked.ok) checked = again;
     }
     if (!checked.ok)
@@ -457,7 +473,7 @@ export function activate(
         const raw: unknown = await readFile(beside(file, ".json"), "utf8")
           .then((s) => JSON.parse(s) as unknown)
           .catch(() => null);
-        const checked = checkScript(raw, { text: "", seconds: Infinity, clip: true });
+        const checked = checkScript(raw, { text: "", seconds: Infinity, clip: "all" });
         if (!checked.ok) {
           notes = ["This video's script is gone or broken, so it can't be generated again."];
           draw();

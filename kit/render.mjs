@@ -6,6 +6,7 @@
  */
 import { createServer } from "node:http";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
@@ -57,6 +58,8 @@ try {
     composition,
     serveUrl,
     codec: "h264",
+    // Six tabs in ten cores drew fastest when timed: a little over half, never more than eight.
+    concurrency: Math.min(8, Math.max(1, Math.round(availableParallelism() * 0.6))),
     outputLocation: out,
     inputProps: props,
     onProgress: ({ renderedFrames }) => {
