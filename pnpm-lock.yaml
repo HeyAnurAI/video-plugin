@@ -186,8 +186,8 @@ importers:
   .:
     devDependencies:
       '@anur/plugin-api':
-        specifier: github:HeyAnurAI/plugin-api#v6.2.0
-        version: git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb
+        specifier: github:HeyAnurAI/plugin-api#v7.0.0
+        version: https://codeload.github.com/HeyAnurAI/plugin-api/tar.gz/8a146feb6dbc435f410ddafe61f340d9f1586f4b
       '@anur/plugin-tools':
         specifier: github:HeyAnurAI/plugin-tools#v1.0.0
         version: https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23
@@ -203,9 +203,9 @@ importers:
 
 packages:
 
-  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb':
-    resolution: {commit: c694164a777a7e9351f5bec41b2ddbbfeb437bfb, repo: https://github.com/HeyAnurAI/plugin-api.git, type: git}
-    version: 6.2.0
+  '@anur/plugin-api@https://codeload.github.com/HeyAnurAI/plugin-api/tar.gz/8a146feb6dbc435f410ddafe61f340d9f1586f4b':
+    resolution: {gitHosted: true, integrity: sha512-K11ggOJLc9IkIdPVhWjOoMa+kkYFzf+pbnddkTJGK8LrwWjsGlmJWuJ2ye1lCdTGd4BLXdVk8DZq4/Lt/VB5vQ==, tarball: https://codeload.github.com/HeyAnurAI/plugin-api/tar.gz/8a146feb6dbc435f410ddafe61f340d9f1586f4b}
+    version: 7.0.0
 
   '@anur/plugin-tools@https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23':
     resolution: {gitHosted: true, integrity: sha512-tf7rRLJ1/EVIAyz9Cil18QhedG5rzTOb2krsR1bBPgo6E53++9Cg1+WLJJk6BwQWDL2k0yhx4u44REyS96A1sw==, tarball: https://codeload.github.com/HeyAnurAI/plugin-tools/tar.gz/37676cd8f21e2bf60cee3c949d5373f78a38dc23}
@@ -620,7 +620,7 @@ packages:
 
 snapshots:
 
-  '@anur/plugin-api@git+https://github.com/HeyAnurAI/plugin-api.git#c694164a777a7e9351f5bec41b2ddbbfeb437bfb':
+  '@anur/plugin-api@https://codeload.github.com/HeyAnurAI/plugin-api/tar.gz/8a146feb6dbc435f410ddafe61f340d9f1586f4b':
     dependencies:
       zod: 4.6.7
 
