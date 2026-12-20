@@ -218,7 +218,8 @@ function frameOf(ids: string[], where: Map<string, At>, under: number, layout: L
   const y0 = Math.min(...ys) - (bar ? 110 : layout === "line" ? 170 : 130);
   // Room under the lowest part for its name and what is noted on it.
   const y1 = Math.max(...ys) + (bar ? 190 : 140 + under * 52);
-  const s = Math.max(0.5, Math.min(1.3, 1200 / (x1 - x0), 560 / (y1 - y0)));
+  // Kept above the strip that fades the foot under the narrator's words, so a note is never in it.
+  const s = Math.max(0.5, Math.min(1.3, 1200 / (x1 - x0), 510 / (y1 - y0)));
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s };
 }
 
@@ -304,7 +305,7 @@ export const PictureLayer: React.FC<{
         left: 0,
         top: 0,
         transformOrigin: "0 0",
-        transform: `translate(${640 - cx * s}px, ${300 - cy * s}px) scale(${s})`,
+        transform: `translate(${640 - cx * s}px, ${278 - cy * s}px) scale(${s})`,
       }}
     >
       <svg
