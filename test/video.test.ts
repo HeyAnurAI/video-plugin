@@ -193,6 +193,22 @@ describe("video script", () => {
   });
 });
 
+describe("what a beat says", () => {
+  it("is its chunks, one after another, whether or not the agent also wrote it out", () => {
+    const beats = [
+      { id: "b1", chunks: ["Nothing here", "is a sample."] },
+      { id: "b2", say: "Something else entirely.", chunks: ["Your notes", "become your map."] },
+    ];
+    const r = checkScript(script({ beats }), { text: DOC, seconds: 15 });
+    expect(r.ok && r.script.beats.map((b) => b.say)).toEqual([
+      "Nothing here is a sample.",
+      "Your notes become your map.",
+    ]);
+    // The question no longer asks for the sentence twice.
+    expect(scriptPrompt({ page: "p", text: DOC, seconds: 15 })).not.toContain('"say"');
+  });
+});
+
 describe("video store", () => {
   it("lists videos newest first with length and date, and none for a missing folder", async () => {
     const dir = temp("anur-videos-");

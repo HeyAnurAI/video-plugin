@@ -177,8 +177,8 @@ export function checkScript(
     problems.push('"beats" must list what the narrator says, at least one.');
   } else {
     for (const b of raw.beats as unknown[]) {
-      if (!isObject(b) || !text(b.id) || typeof b.say !== "string" || !Array.isArray(b.chunks)) {
-        problems.push("Each beat needs an id, what it says, and that cut into chunks.");
+      if (!isObject(b) || !text(b.id) || !Array.isArray(b.chunks)) {
+        problems.push("Each beat needs an id and what it says, cut into chunks.");
         continue;
       }
       if (beatIds.has(b.id)) problems.push(`Beat "${b.id}" is listed twice.`);
@@ -188,15 +188,15 @@ export function checkScript(
         problems.push(`Beat "${b.id}" needs its words cut into chunks of text.`);
         continue;
       }
-      if (words(chunks.join(" ")).join(" ") !== words(b.say).join(" "))
-        problems.push(`Beat "${b.id}": its chunks must be its words, in order, and nothing else.`);
+      // What a beat says is its chunks, one after another: writing it twice only made the agent slower.
+      b.say = chunks.join(" ");
       for (const c of chunks)
         if (words(c).length > MAX_CHUNK_WORDS)
           problems.push(
             `Beat "${b.id}" has a chunk over ${String(MAX_CHUNK_WORDS)} words: cut it shorter.`,
           );
       chunksOf.set(b.id, chunks.length);
-      said.push(b.say);
+      said.push(chunks.join(" "));
     }
   }
 
