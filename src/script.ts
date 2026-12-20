@@ -13,15 +13,43 @@ export const MAX_CHUNK_WORDS = 16;
 export const MAX_REPEATED_SHARE = 0.3;
 
 /** A part of what the doc is about. One with a `col` and a `row` is drawn in the picture, there. */
-export type Part = { id: string; name: string; icon?: string; col?: number; row?: number };
+export type Part = {
+  id: string;
+  name: string;
+  icon?: string;
+  col?: number;
+  row?: number;
+  /** On a line: when it happens. */
+  when?: string;
+};
 /** The picture's grid: columns left to right, rows top to bottom. */
 export const GRID = { cols: 5, rows: 3 };
 /** Scene kinds that stay across beats and draw the subject itself; every other kind is a card. */
 export const DRAWN = new Set(["picture", "screen"]);
+/** What counts as drawing rather than labelling: those, and a chart of the doc's numbers. */
+const FIGURES = new Set([...DRAWN, "chart"]);
 export type Relation = { from: string; to: string; how: string };
+/**
+ * How the picture lays the parts out, by what the doc is about, and how many
+ * it holds: a map of things that pass work between them (each in a cell), a
+ * line of stages in order, a stack of layers each resting on the one before,
+ * or a ring that comes back to its start. In all but a map, a part's place is
+ * its turn in the list.
+ */
+export const LAYOUTS = { map: 9, line: 7, stack: 5, ring: 8 } as const;
+export type Layout = keyof typeof LAYOUTS;
+/** The looks a video can have (the kit's look.ts draws them); one is picked per video. */
+export const LOOKS = ["glow", "night", "sun", "mint", "plain"] as const;
+/** A look for the next video: any but the last one's, so two in a row don't look alike. */
+export function pickLook(last: string | null | undefined, random = Math.random): string {
+  const rest = LOOKS.filter((l) => l !== last);
+  return rest[Math.min(rest.length - 1, Math.floor(random() * rest.length))] ?? LOOKS[0];
+}
 export type Understanding = {
   /** The one idea the doc is about. */
   idea: string;
+  /** Left out, a map. */
+  layout?: Layout;
   parts: Part[];
   relations: Relation[];
   /** What people get wrong about it. */
@@ -37,6 +65,8 @@ export type Script = {
   beats: Beat[];
   /** One scene per beat, by the beat's id. */
   scenes: Record<string, Scene>;
+  /** Which look it is drawn in; Anur picks it, not the agent. */
+  look?: string;
 };
 
 /** What a scene's check may lean on: the parts drawn in the picture, and its beat's chunks. */
@@ -118,6 +148,9 @@ export function checkScript(
   const partIds = new Set<string>();
   const placed = new Set<string>();
   const cells = new Set<string>();
+  const asked = isObject(u) && typeof u.layout === "string" ? u.layout.toLowerCase() : "map";
+  const layout: Layout | null = asked in LAYOUTS ? (asked as Layout) : null;
+  if (isObject(u) && u.layout !== undefined) u.layout = layout ?? u.layout;
   if (!isObject(u)) {
     problems.push('"understanding" is missing: say what the doc means before any scene.');
   } else {
@@ -133,6 +166,15 @@ export function checkScript(
         else if (partIds.has(p.id)) problems.push(`Part "${p.id}" is listed twice.`);
         else {
           partIds.add(p.id);
+          // Off a map, a part's place is its turn in the list.
+          if (layout && layout !== "map") {
+            placed.add(p.id);
+            if (p.when !== undefined && (typeof p.when !== "string" || p.when.length > 14)) {
+              if (doc.clip && typeof p.when === "string") p.when = p.when.slice(0, 14);
+              else problems.push(`Part "${p.id}": "when" is at most 14 characters.`);
+            }
+            continue;
+          }
           if (p.col === undefined && p.row === undefined) continue;
           const on = (v: unknown, n: number) =>
             Number.isInteger(v) && (v as number) >= 0 && (v as number) < n;
@@ -149,6 +191,11 @@ export function checkScript(
           }
         }
       }
+    if (!layout) problems.push('"understanding.layout" is map, line, stack or ring.');
+    else if (placed.size > LAYOUTS[layout])
+      problems.push(
+        `A ${layout} holds ${String(LAYOUTS[layout])} parts at most; this has ${String(placed.size)}.`,
+      );
     if (!Array.isArray(u.relations))
       problems.push('"understanding.relations" must be a list, even an empty one.');
     else
@@ -247,8 +294,8 @@ export function checkScript(
 
 /** Why a script is a deck of cards rather than a picture, as a sentence for the agent; null when it draws. */
 export function mostlyCards(script: Script): string | null {
-  const drawn = script.beats.filter((b) => DRAWN.has(script.scenes[b.id]?.kind ?? "")).length;
+  const drawn = script.beats.filter((b) => FIGURES.has(script.scenes[b.id]?.kind ?? "")).length;
   return drawn * 2 >= script.beats.length
     ? null
-    : `Only ${String(drawn)} of ${String(script.beats.length)} beats are picture or screen scenes: make it at least half, and draw what happens between the parts instead of labelling it.`;
+    : `Only ${String(drawn)} of ${String(script.beats.length)} beats are picture, screen or chart scenes: make it at least half, and draw what happens between the parts instead of labelling it.`;
 }

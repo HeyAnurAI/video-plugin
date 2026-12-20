@@ -10,7 +10,8 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import { PictureLayer, planPicture, ScreenLayer, type PictureNode } from "./Picture";
+import { lookOf, type Look } from "./look";
+import { PictureLayer, planPicture, ScreenLayer, type Layout, type PictureNode } from "./Picture";
 
 /**
  * The video: one scene per beat, each changing on its beat's spoken chunks
@@ -28,7 +29,9 @@ export type DocProps = {
     title: string;
     scenes: Record<string, Scene>;
     /** The document's parts; those with a place are the picture, drawn once and kept. */
-    understanding?: { parts?: Partial<PictureNode>[] };
+    understanding?: { parts?: Partial<PictureNode>[]; layout?: string };
+    /** Which look this video has; one of look.ts's. */
+    look?: string;
   };
   timeline: { beats: Beat[]; total: number };
   /** The narration's address, or null for a silent video. */
@@ -59,6 +62,7 @@ const KIND_BG: Record<string, string> = {
   versus: "lav",
   change: "sun",
   number: "mint",
+  chart: "sky",
   analogy: "sky",
   myth: "night",
   case: "glow",
@@ -538,6 +542,74 @@ const Change: React.FC<P> = ({ s, p }) => {
   );
 };
 
+/** A few numbers side by side: the bars grow in turn, then the one that matters stands out. */
+const Chart: React.FC<P> = ({ s, p }) => {
+  const t = useT();
+  const bars: { label: string; value: number; show?: string }[] = s.bars;
+  const most = Math.max(...bars.map((b) => Math.abs(b.value)), 1e-9);
+  const w = Math.min(150, 780 / bars.length - 34);
+  const gap = (880 - w * bars.length) / (bars.length + 1);
+  const told = ease(t, p[2], 0.3);
+  return (
+    <>
+      <El x={90} y={70} w={900} at={p[0]} align="left">
+        <Tag>{s.title}</Tag>
+      </El>
+      <Lines lines={[{ d: "M190 522 L1090 522", at: p[0] + 0.1, color: INK, width: 5 }]} />
+      {bars.map((b, i) => {
+        const x = 200 + gap + i * (w + gap);
+        const at = p[1] + i * 0.14;
+        const h = Math.max(8, (Math.abs(b.value) / most) * 320) * ease(t, at, 0.5);
+        const key = i === s.key;
+        return (
+          <React.Fragment key={i}>
+            <div
+              style={{
+                position: "absolute",
+                left: x,
+                top: 520 - h,
+                width: w,
+                height: h,
+                borderRadius: "16px 16px 0 0",
+                background: key && told > 0.5 ? LINE[0] : FILL[i % FILL.length],
+                boxShadow: "0 10px 26px rgb(0 0 0 / .12)",
+                opacity: t < at ? 0 : 1 - (key ? 0 : 0.5 * told),
+              }}
+            />
+            <div
+              style={{
+                position: "absolute",
+                left: x - 60,
+                width: w + 120,
+                top: 520 - h - 50,
+                textAlign: "center",
+                fontSize: 32,
+                opacity: ease(t, at + 0.35, 0.2) * (1 - (key ? 0 : 0.5 * told)),
+              }}
+            >
+              {b.show ?? String(b.value)}
+            </div>
+            <div
+              style={{
+                position: "absolute",
+                left: x - 60,
+                width: w + 120,
+                top: 534,
+                textAlign: "center",
+                fontSize: 22,
+                fontWeight: 700,
+                opacity: ease(t, p[0] + 0.2 + i * 0.05, 0.3),
+              }}
+            >
+              {b.label}
+            </div>
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+};
+
 const NumberScene: React.FC<P> = ({ s, p }) => {
   const t = useT();
   // A number in the value counts up to itself.
@@ -807,6 +879,7 @@ const SCENES: Record<string, React.FC<P>> = {
   versus: Versus,
   change: Change,
   number: NumberScene,
+  chart: Chart,
   analogy: Analogy,
   myth: Myth,
   case: Case,
@@ -872,12 +945,15 @@ const STAYS = new Set(["picture", "screen"]);
 export const Doc: React.FC<DocProps> = ({ script, timeline, audio }) => {
   const { fps, durationInFrames } = useVideoConfig();
   const beats = timeline.beats;
+  const said = script.understanding?.layout;
+  const layout: Layout = said === "line" || said === "stack" || said === "ring" ? said : "map";
+  const look = lookOf(script.look);
+  // On a map a part needs its cell; in any other layout its place is its turn in the list.
   const nodes = (script.understanding?.parts ?? []).filter(
     (p): p is PictureNode =>
       typeof p.id === "string" &&
       typeof p.name === "string" &&
-      Number.isFinite(p.col) &&
-      Number.isFinite(p.row),
+      (layout !== "map" || (Number.isFinite(p.col) && Number.isFinite(p.row))),
   );
   const plan = planPicture(nodes, beats, script.scenes);
   // Beats next to each other on the same staying scene are one stretch of it.
@@ -903,6 +979,7 @@ export const Doc: React.FC<DocProps> = ({ script, timeline, audio }) => {
           <Sequence key={b.id} from={from} durationInFrames={Math.max(1, until - from)}>
             {STAYS.has(r.kind) ? (
               <Stay
+                look={look}
                 kind={r.kind}
                 beats={r.beats}
                 offset={from / fps}
@@ -910,7 +987,13 @@ export const Doc: React.FC<DocProps> = ({ script, timeline, audio }) => {
                 last={!next}
               >
                 {r.kind === "picture" ? (
-                  <PictureLayer plan={plan} nodes={nodes} offset={from / fps} />
+                  <PictureLayer
+                    plan={plan}
+                    nodes={nodes}
+                    offset={from / fps}
+                    layout={layout}
+                    look={look}
+                  />
                 ) : (
                   <ScreenLayer beats={r.beats} scenes={script.scenes} offset={from / fps} />
                 )}
@@ -933,13 +1016,14 @@ export const Doc: React.FC<DocProps> = ({ script, timeline, audio }) => {
 
 /** A scene that stays for several beats, with the narrator's words under it. */
 const Stay: React.FC<{
+  look: Look;
   kind: string;
   beats: Beat[];
   offset: number;
   fade: boolean;
   last: boolean;
   children: React.ReactNode;
-}> = ({ kind, beats, offset, fade, last, children }) => {
+}> = ({ look, kind, beats, offset, fade, last, children }) => {
   const t = useT();
   const frame = useCurrentFrame();
   const end = (beats[beats.length - 1]?.end ?? 0) - offset;
@@ -954,7 +1038,7 @@ const Stay: React.FC<{
   return (
     <AbsoluteFill
       style={{
-        background: BG[kind === "screen" ? "sky" : "glow"],
+        background: kind === "screen" ? look.screen : look.stage,
         opacity: fade ? ease(t, 0, 0.3) : 1,
       }}
     >
@@ -983,11 +1067,10 @@ const Stay: React.FC<{
             right: 0,
             bottom: 0,
             height: 190,
-            background:
-              "linear-gradient(to bottom, rgb(250 249 246 / 0) 0%, rgb(250 249 246 / .96) 55%)",
+            background: `linear-gradient(to bottom, rgb(${look.fade} / 0) 0%, rgb(${look.fade} / .96) 55%)`,
           }}
         />
-        {now ? <Caption chunks={chunks} dark={false} /> : null}
+        {now ? <Caption chunks={chunks} dark={look.dark} /> : null}
       </div>
     </AbsoluteFill>
   );

@@ -11,6 +11,7 @@ import { registerSceneKind, type About, type Clip, type Scene } from "./script.t
 type Field =
   | { t: "text"; max: number; optional?: true }
   | { t: "index"; of: string }
+  | { t: "number" }
   | { t: "flag"; optional: true }
   | { t: "list"; min: number; max: number; item: Field }
   | { t: "group"; fields: Record<string, Field> };
@@ -62,6 +63,15 @@ export const KINDS: Kind[] = [
     kind: "number",
     use: "how much: one number, then something familiar it equals, then who it is for",
     fields: { value: text(8), unit: text(22), like: text(20), note: maybe(18) },
+  },
+  {
+    kind: "chart",
+    use: "a few numbers compared: the bars grow in turn, then the one that matters stands out",
+    fields: {
+      title: text(28),
+      bars: list(2, 6, group({ label: text(10), value: { t: "number" }, show: maybe(8) })),
+      key: { t: "index", of: "bars" },
+    },
   },
   {
     kind: "analogy",
@@ -130,6 +140,10 @@ function wrong(
   }
   if (f.t === "flag")
     return v === undefined || typeof v === "boolean" ? null : `"${at}" must be true or false.`;
+  if (f.t === "number")
+    return typeof v === "number" && Number.isFinite(v) && v >= 0
+      ? null
+      : `"${at}" must be a number, zero or more.`;
   if (f.t === "index") {
     const of = f.of.split(".").reduce<unknown>((o, k) => (isObject(o) ? o[k] : undefined), whole);
     const n = Array.isArray(of) ? of.length : 0;
@@ -170,6 +184,7 @@ export function checkScene(kind: Kind, scene: Scene, clip?: Clip): string | null
 function shown(f: Field): unknown {
   if (f.t === "text") return `${f.optional ? "optional, " : ""}≤${String(f.max)}`;
   if (f.t === "flag") return "optional true";
+  if (f.t === "number") return "a number";
   if (f.t === "index") return `position in ${f.of}, from 0`;
   if (f.t === "list") {
     const n = f.min === f.max ? String(f.min) : `${String(f.min)}-${String(f.max)}`;
@@ -283,12 +298,24 @@ export function checkPicture(scene: Scene, about: About): string | null {
 }
 
 /** What one thing on the phone may be, and how long its text. */
-const ON_SCREEN: Record<string, number> = { you: 60, agent: 60, button: 18, tag: 26 };
+const ON_SCREEN: Record<string, number> = {
+  you: 60,
+  agent: 60,
+  button: 18,
+  tag: 26,
+  head: 40,
+  line: 70,
+};
+const THINGS = "you, agent, card, button, tap, tag, head, line, field";
 
 /** What's wrong with a screen scene; null when it can be drawn. */
 export function checkScreen(scene: Scene, about: About): string | null {
   if (scene.title !== undefined && !fits(scene, "title", 18, about.clip))
     return '"title" is at most 18 characters.';
+  if (scene.on !== undefined && scene.on !== "phone" && scene.on !== "window") {
+    if (!about.clip) return '"on" is phone or window.';
+    delete scene.on;
+  }
   const steps = scene.steps;
   // When clipping, steps past the beat's chunks play with its last.
   if (about.clip && Array.isArray(steps) && steps.length > about.chunks) {
@@ -306,13 +333,22 @@ export function checkScreen(scene: Scene, about: About): string | null {
     for (const it of step as unknown[]) {
       const key = isObject(it) ? Object.keys(it)[0] : undefined;
       if (!isObject(it) || key === undefined || Object.keys(it).length !== 1)
-        return `"${at}": each thing is one of you, agent, card, button, tap, tag.`;
+        return `"${at}": each thing is one of ${THINGS}.`;
       const max = ON_SCREEN[key];
       if (max !== undefined) {
         if (!fits(it, key, max, about.clip))
           return `"${at}.${key}" is text of at most ${String(max)} characters.`;
       } else if (key === "tap") {
         if (it.tap !== 1 && it.tap !== 2) return `"${at}.tap" is 1 or 2.`;
+      } else if (key === "field") {
+        const f = it.field;
+        if (
+          !Array.isArray(f) ||
+          f.length !== 2 ||
+          !fits(f, 0, 16, about.clip) ||
+          !fits(f, 1, 28, about.clip)
+        )
+          return `"${at}.field" is a name of at most 16 characters and its value of at most 28.`;
       } else if (key === "card") {
         const card = it.card;
         const rows = isObject(card) ? (card.rows ?? []) : null;
@@ -324,7 +360,7 @@ export function checkScreen(scene: Scene, about: About): string | null {
         for (const j of rows.keys())
           if (!fits(rows, j, 28, about.clip))
             return `"${at}.card.rows[${String(j)}]" is text of at most 28 characters.`;
-      } else return `"${at}": each thing is one of you, agent, card, button, tap, tag.`;
+      } else return `"${at}": each thing is one of ${THINGS}.`;
       happens = true;
     }
   }
@@ -334,7 +370,7 @@ export function checkScreen(scene: Scene, about: About): string | null {
 /** The two kinds that stay, as the agent reads them. */
 const STAYING = [
   `picture: what happens between the parts, on the one picture of them that stays all video. {"kind":"picture","steps":[one per chunk, {} or any of {"show":["a"],"send":[{"from":"a","to":"b","what":"≤${String(SENT)}"}],"mark":[{"on":"a","as":"ok|bad|ask","text":"optional, ≤${String(MARKED)}"}],"note":[{"on":"a","text":"≤${String(NOTED)}"}],"cut":[["a","b"]],"look":["a"]}]}. A part appears when first shown or sent to. send moves a message along the line between two parts, 3 a step at most; add "bad":true when it is refused, "lost":true when it never arrives, "many":true for a stream. mark puts a tick, cross or question mark on a part; note writes under it; cut removes a line that was wrong; look points the camera ("all" for the whole picture).`,
-  `screen: an example played as a phone chat. {"kind":"screen","title":"≤18","steps":[one per chunk, a list of up to 2 of {"you":"≤60"},{"agent":"≤60"},{"card":{"title":"≤22","rows":["≤28, 3 at most"]}},{"button":"≤18"},{"tap":1},{"tag":"≤26"}]}`,
+  `screen: an example played on a screen. {"kind":"screen","on":"phone or window","title":"≤18","steps":[one per chunk, a list of up to 2 of {"you":"≤60"},{"agent":"≤60"},{"card":{"title":"≤22","rows":["≤28, 3 at most"]}},{"button":"≤18"},{"tap":1},{"tag":"≤26"},{"head":"≤40"},{"line":"≤70"},{"field":["≤16","≤28"]}]}. A phone for a chat; a window for a page, a form or an app, with its heading, lines and named values.`,
 ];
 
 /** Every kind as one line each, for the agent: its name, its use and its fields. */

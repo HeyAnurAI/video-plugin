@@ -47,6 +47,16 @@ export const clock = (s: number) => {
   return sec ? `${String(min)} min ${String(sec)} s` : `${String(min)} min`;
 };
 
+/** The look a video was drawn in, from the script kept beside it; null when it has none. */
+export async function lookOf(mp4: string): Promise<string | null> {
+  try {
+    const script = JSON.parse(await readFile(beside(mp4, ".json"), "utf8")) as { look?: unknown };
+    return typeof script.look === "string" ? script.look : null;
+  } catch {
+    return null;
+  }
+}
+
 export type Made = { file: string; label: string; detail: string; seconds: number | null };
 
 /** The videos made in a folder, newest first; a missing folder has none. */

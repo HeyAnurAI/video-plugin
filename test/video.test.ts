@@ -161,7 +161,7 @@ describe("video script", () => {
           ...script().understanding,
           relations: [{ from: "folder", to: "x", how: "y" }],
         },
-        scenes: { b1: { kind: "chart" }, b9: { kind: "card", text: "z" } },
+        scenes: { b1: { kind: "hologram" }, b9: { kind: "card", text: "z" } },
       }),
       { text: DOC, seconds: 1 },
     );
@@ -172,17 +172,17 @@ describe("video script", () => {
         'A relation names part "x", which isn\'t in the parts.',
         "The narration has 17 words; a 1 s video fits about 3.",
         'Beat "b2" has no scene.',
-        'Scene "b1" is of kind "chart", which Anur can\'t draw.',
+        'Scene "b1" is of kind "hologram", which Anur can\'t draw.',
       ],
     });
     // With only scenes wrong, it says which.
     expect(
-      checkScript(script({ scenes: { b1: { kind: "chart" }, b9: { kind: "card" } } }), doc),
+      checkScript(script({ scenes: { b1: { kind: "hologram" }, b9: { kind: "card" } } }), doc),
     ).toEqual({
       ok: false,
       problems: [
         'Beat "b2" has no scene.',
-        'Scene "b1" is of kind "chart", which Anur can\'t draw.',
+        'Scene "b1" is of kind "hologram", which Anur can\'t draw.',
       ],
       scenes: ["b2", "b1"],
     });
@@ -420,8 +420,8 @@ describe("the video plugin's panel", () => {
         n.proposals.push(input);
         return Promise.resolve(
           input.fix
-            ? { scenes: { b2: { kind: "card", text: "Kept" }, b1: { kind: "chart" } } }
-            : script({ scenes: { b1: script().scenes.b1, b2: { kind: "chart" } } }),
+            ? { scenes: { b2: { kind: "card", text: "Kept" }, b1: { kind: "hologram" } } }
+            : script({ scenes: { b1: script().scenes.b1, b2: { kind: "hologram" } } }),
         );
       },
     });
@@ -433,10 +433,13 @@ describe("the video plugin's panel", () => {
     expect(n.proposals).toHaveLength(2);
     // Only the scene that was wrong is taken from the answer; the good one stays.
     expect(n.proposals[1]).toMatchObject({
-      fix: { scenes: ["b2"], problems: ['Scene "b2" is of kind "chart", which Anur can\'t draw.'] },
+      fix: {
+        scenes: ["b2"],
+        problems: ['Scene "b2" is of kind "hologram", which Anur can\'t draw.'],
+      },
     });
     const asked = fixPrompt((n.proposals[1] as { fix: SceneFix }).fix);
-    expect(asked).toContain('Scene "b2" is of kind "chart"');
+    expect(asked).toContain('Scene "b2" is of kind "hologram"');
     expect(asked).toContain("and one kept idea proves it works.");
     expect(asked).not.toContain("A new person opens Anur");
     expect(asked.length).toBeLessThan(scriptPrompt({ page: "p", text: DOC, seconds: 15 }).length);
@@ -493,7 +496,9 @@ describe("the video plugin's panel", () => {
     });
     expect(n.proposals).toHaveLength(2);
     expect(n.proposals[1]).toMatchObject({
-      problems: [expect.stringMatching(/Only 0 of 2 beats are picture or screen/) as unknown],
+      problems: [
+        expect.stringMatching(/Only 0 of 2 beats are picture, screen or chart/) as unknown,
+      ],
     });
   });
 

@@ -1,6 +1,7 @@
 import React from "react";
 import { Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { icons } from "lucide-react";
+import type { Look } from "./look";
 
 /**
  * Two scenes that stay while the narrator talks, instead of a new card per beat.
@@ -14,7 +15,22 @@ type Beat = Span & { id: string; chunks: (Span & { text: string })[] };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a scene's fields belong to its kind; the plugin checked them
 type Scene = { kind: string } & Record<string, any>;
 
-export type PictureNode = { id: string; name: string; icon?: string; col: number; row: number };
+export type PictureNode = {
+  id: string;
+  name: string;
+  icon?: string;
+  /** Its cell, on a map. */
+  col?: number;
+  row?: number;
+  /** When it happens, on a line: a date, a day, a step. */
+  when?: string;
+};
+/**
+ * How the parts are laid out, by what the document is about: a map of things
+ * that pass work between them, a line of stages in order, a stack of layers
+ * each resting on the one before, or a ring that comes back to its start.
+ */
+export type Layout = "map" | "line" | "stack" | "ring";
 type Send = {
   from: string;
   to: string;
@@ -170,51 +186,88 @@ export function planPicture(
 }
 
 type At = { x: number; y: number };
-const place = (n: PictureNode): At => ({ x: n.col * COL, y: n.row * ROW });
+/** A ring's radius for this many parts. */
+const ringOf = (n: number) => Math.max(250, n * 64);
+/** Where each part sits, by the layout. */
+function placeAll(nodes: PictureNode[], layout: Layout): Map<string, At> {
+  const n = nodes.length;
+  return new Map(
+    nodes.map((node, i): [string, At] => {
+      if (layout === "line") return [node.id, { x: i * 320, y: 0 }];
+      // The first layer is the ground the others rest on.
+      if (layout === "stack") return [node.id, { x: 0, y: -i * 190 }];
+      if (layout === "ring") {
+        const a = (i / n) * 2 * Math.PI - Math.PI / 2;
+        return [node.id, { x: ringOf(n) * Math.cos(a), y: ringOf(n) * Math.sin(a) }];
+      }
+      return [node.id, { x: (node.col ?? 0) * COL, y: (node.row ?? 0) * ROW }];
+    }),
+  );
+}
 
 /** Where the camera rests to hold these parts: its middle and how close. */
-function frameOf(ids: string[], where: Map<string, At>, under: number) {
+function frameOf(ids: string[], where: Map<string, At>, under: number, layout: Layout) {
   const ps = ids.map((id) => where.get(id)).filter((p): p is At => p !== undefined);
   if (ps.length === 0) return { cx: 0, cy: 0, s: 1 };
   const xs = ps.map((p) => p.x);
   const ys = ps.map((p) => p.y);
-  const x0 = Math.min(...xs) - 210;
-  const x1 = Math.max(...xs) + 210;
-  const y0 = Math.min(...ys) - 130;
+  // A layer is a wide bar with its notes beside it; any other part, a shape with them under it.
+  const bar = layout === "stack";
+  const x0 = Math.min(...xs) - (bar ? 290 : 210);
+  const x1 = Math.max(...xs) + (bar ? 290 + (under ? 400 : 0) : 210);
+  const y0 = Math.min(...ys) - (bar ? 110 : layout === "line" ? 170 : 130);
   // Room under the lowest part for its name and what is noted on it.
-  const y1 = Math.max(...ys) + 140 + under * 52;
-  const s = Math.max(0.6, Math.min(1.3, 1200 / (x1 - x0), 560 / (y1 - y0)));
+  const y1 = Math.max(...ys) + (bar ? 190 : 140 + under * 52);
+  const s = Math.max(0.5, Math.min(1.3, 1200 / (x1 - x0), 560 / (y1 - y0)));
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, s };
 }
 
-const Icon: React.FC<{ name: string | undefined; fallback: string }> = ({ name, fallback }) => {
+const Icon: React.FC<{ name: string | undefined; fallback: string; size?: number }> = ({
+  name,
+  fallback,
+  size = 72,
+}) => {
   const key = (name ?? "")
     .split(/[-_ ]/)
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join("") as keyof typeof icons;
   const Drawn = icons[key];
   return Drawn ? (
-    <Drawn size={72} color={INK} strokeWidth={2.1} />
+    <Drawn size={size} color={INK} strokeWidth={2.1} style={{ flex: "none" }} />
   ) : (
-    <span style={{ fontSize: 60, fontWeight: 900 }}>{fallback.charAt(0).toUpperCase()}</span>
+    <span style={{ fontSize: size * 0.83, fontWeight: 900 }}>
+      {fallback.charAt(0).toUpperCase()}
+    </span>
   );
 };
+
+/** A layer's name at a size that keeps it inside its bar. */
+const fitName = (name: string) => Math.min(30, Math.floor(300 / (Math.max(1, name.length) * 0.6)));
 
 const GLYPH = { ok: "✓", bad: "✕", ask: "?" } as const;
 const TONE = { ok: OK, bad: NO, ask: ASK } as const;
 
 /** The picture at this moment. `offset` is when its sequence began, in the video's seconds. */
-export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: number }> = ({
-  plan,
-  nodes,
-  offset,
-}) => {
+export const PictureLayer: React.FC<{
+  plan: Plan;
+  nodes: PictureNode[];
+  offset: number;
+  layout: Layout;
+  look: Look;
+}> = ({ plan, nodes, offset, layout, look }) => {
   const T = useCurrentFrame() / useVideoConfig().fps + offset;
-  const where = new Map(nodes.map((n) => [n.id, place(n)]));
+  const where = placeAll(nodes, layout);
+  const bar = layout === "stack";
+  const edge = bar ? 72 : EDGE;
   const shownBy = (at: number) =>
     nodes.filter((n) => (plan.shows.get(n.id) ?? Infinity) <= at + 0.6).map((n) => n.id);
   const frame = (c: Plan["cams"][number] | undefined) =>
-    frameOf(c ? (c.ids === "all" ? shownBy(c.at) : c.ids) : shownBy(T), where, c?.under ?? 0);
+    frameOf(
+      c ? (c.ids === "all" ? shownBy(c.at) : c.ids) : shownBy(T),
+      where,
+      c?.under ?? 0,
+      layout,
+    );
   let ci = 0;
   plan.cams.forEach((c, i) => {
     if (c.at <= T) ci = i;
@@ -238,8 +291,8 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
     // The side of the line that is up on screen, for what rides beside it.
     const up = ux >= 0 ? { x: uy, y: -ux } : { x: -uy, y: ux };
     return {
-      p: { x: p.x + ux * EDGE, y: p.y + uy * EDGE },
-      q: { x: q.x - ux * EDGE, y: q.y - uy * EDGE },
+      p: { x: p.x + ux * edge, y: p.y + uy * edge },
+      q: { x: q.x - ux * edge, y: q.y - uy * edge },
       up,
     };
   };
@@ -259,6 +312,33 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
         width={1}
         height={1}
       >
+        {(() => {
+          // What the layout itself draws: a line's track as far as it has come, a ring's circle.
+          const seen = nodes.filter((n) => (plan.shows.get(n.id) ?? Infinity) <= T);
+          const first = where.get(seen[0]?.id ?? "");
+          const last = where.get(seen.at(-1)?.id ?? "");
+          if (layout === "line" && first && last && seen.length > 1)
+            return (
+              <path
+                d={`M${first.x} 0 L${last.x} 0`}
+                stroke={look.line}
+                strokeOpacity={0.16}
+                strokeWidth={14}
+                strokeLinecap="round"
+              />
+            );
+          if (layout === "ring" && seen.length > 1)
+            return (
+              <circle
+                r={ringOf(nodes.length)}
+                fill="none"
+                stroke={look.line}
+                strokeOpacity={0.13}
+                strokeWidth={10}
+              />
+            );
+          return null;
+        })()}
         {plan.links.map((l, i) => {
           const e = ends(l.a, l.b);
           if (!e || T < l.at) return null;
@@ -272,8 +352,8 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
                 d={`M${e.p.x} ${e.p.y} L${e.q.x} ${e.q.y}`}
                 pathLength={1}
                 fill="none"
-                stroke={cut > 0 ? NO : INK}
-                strokeOpacity={cut > 0 ? 0.9 : 0.3}
+                stroke={cut > 0 ? NO : look.line}
+                strokeOpacity={cut > 0 ? 0.9 : look.dark ? 0.45 : 0.3}
                 strokeWidth={6}
                 strokeLinecap="round"
                 strokeDasharray={1}
@@ -305,7 +385,7 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
                 cx={e.p.x + (e.q.x - e.p.x) * f}
                 cy={e.p.y + (e.q.y - e.p.y) * f}
                 r={10}
-                fill={m.bad ? NO : INK}
+                fill={m.bad ? NO : look.line}
                 opacity={seen * Math.sin(Math.PI * f)}
               />
             );
@@ -339,34 +419,69 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
             .filter((m) => m.text)
             .map((m) => ({ ...m, text: m.text ?? "", tone: TONE[m.as] })),
         ].sort((a, b) => a.at - b.at);
+        const fill = look.fills[i % look.fills.length] ?? "#fff";
         return (
           <div key={n.id} style={{ position: "absolute", left: p.x, top: p.y }}>
             <div
               style={{
                 position: "absolute",
-                left: -72,
-                top: -72,
-                width: 144,
-                height: 144,
-                borderRadius: 999,
-                background: FILL[i % FILL.length],
-                border: "5px solid #fff",
-                boxShadow: `0 14px 34px rgb(0 0 0 / .18), 0 0 0 ${String(7 * lit)}px rgb(28 28 26 / ${String(0.85 * lit)})`,
+                left: bar ? -210 : -72,
+                top: bar ? -52 : -72,
+                width: bar ? 420 : 144,
+                height: bar ? 104 : 144,
+                borderRadius: bar ? 30 : look.shape === "tile" ? 40 : 999,
+                background: look.shape === "ring" && !bar ? "#fff" : fill,
+                border:
+                  look.shape === "ring" && !bar ? `10px solid ${fill}` : `5px solid ${look.edge}`,
+                boxShadow: `0 14px 34px rgb(0 0 0 / .18), 0 0 0 ${String(7 * lit)}px ${look.dark ? `rgb(255 255 255 / ${String(0.9 * lit)})` : `rgb(28 28 26 / ${String(0.85 * lit)})`}`,
                 display: "flex",
                 alignItems: "center",
-                justifyContent: "center",
+                justifyContent: bar ? "flex-start" : "center",
+                gap: 16,
+                padding: bar ? "0 26px" : 0,
                 boxSizing: "border-box",
+                fontSize: fitName(n.name),
+                fontWeight: 800,
+                whiteSpace: "nowrap",
                 transform: `translateX(${shake}px) scale(${pop(T, at) * (1 + got + 0.06 * lit)})`,
               }}
             >
-              <Icon name={n.icon} fallback={n.name} />
+              <Icon name={n.icon} fallback={n.name} size={bar ? 50 : 72} />
+              {bar ? n.name : null}
             </div>
+            {layout === "line" && n.when ? (
+              <div
+                style={{
+                  position: "absolute",
+                  left: -150,
+                  width: 300,
+                  top: -128,
+                  textAlign: "center",
+                  opacity: ease(T, at + 0.1, 0.25),
+                }}
+              >
+                <span
+                  style={{
+                    display: "inline-block",
+                    fontSize: 22,
+                    fontWeight: 800,
+                    padding: "3px 12px",
+                    borderRadius: 9,
+                    background: look.dark ? "#fff" : INK,
+                    color: look.dark ? INK : "#fff",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {n.when}
+                </span>
+              </div>
+            ) : null}
             {badge ? (
               <div
                 style={{
                   position: "absolute",
-                  left: 34,
-                  top: -84,
+                  left: bar ? 176 : 34,
+                  top: bar ? -70 : -84,
                   width: 46,
                   height: 46,
                   borderRadius: 999,
@@ -389,8 +504,9 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
             <div
               style={{
                 position: "absolute",
-                left: -150,
-                top: 82,
+                // A layer's notes sit beside its bar; any other part's, under its name.
+                left: bar ? 80 : -150,
+                top: bar ? -76 : 82,
                 width: 300,
                 zIndex: 2,
                 textAlign: "center",
@@ -399,7 +515,7 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
             >
               <span
                 style={{
-                  display: "inline-block",
+                  display: bar ? "none" : "inline-block",
                   fontSize: 29,
                   fontWeight: 800,
                   padding: "2px 12px",
@@ -422,7 +538,8 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
                       left: 150,
                       top: 50 + line * 52,
                       opacity: seen,
-                      transform: `translate(-50%, ${(1 - ease(T, u.at, 0.3)) * 14}px)`,
+                      whiteSpace: "nowrap",
+                      transform: `translate(${bar ? "0" : "-50%"}, ${(1 - ease(T, u.at, 0.3)) * 14}px)`,
                     }}
                   >
                     <span
@@ -531,7 +648,11 @@ type Item =
   | { card: { title: string; rows?: string[]; icon?: string } }
   | { button: string }
   | { tap: number }
-  | { tag: string };
+  | { tag: string }
+  // What a page or a form shows: a heading, a line of text, a named value.
+  | { head: string }
+  | { line: string }
+  | { field: [string, string] };
 
 /** A phone chat that plays as it is told. `beats` are the ones this screen stays for. */
 export const ScreenLayer: React.FC<{
@@ -553,10 +674,12 @@ export const ScreenLayer: React.FC<{
     });
   }
   const laid = items;
+  // A window on a desk when any of its scenes says so; a phone otherwise.
+  const wide = beats.some((b) => scenes[b.id]?.on === "window");
   const bubble: React.CSSProperties = {
     display: "inline-block",
-    maxWidth: 232,
-    fontSize: 19,
+    maxWidth: wide ? 470 : 232,
+    fontSize: wide ? 22 : 19,
     fontWeight: 700,
     lineHeight: "27px",
     padding: "12px 16px",
@@ -568,14 +691,14 @@ export const ScreenLayer: React.FC<{
     <div
       style={{
         position: "absolute",
-        left: 455,
-        top: 14,
-        width: 370,
-        height: 600,
-        borderRadius: 54,
-        background: INK,
+        left: wide ? 230 : 455,
+        top: wide ? 26 : 14,
+        width: wide ? 820 : 370,
+        height: wide ? 500 : 600,
+        borderRadius: wide ? 22 : 54,
+        background: wide ? "#d9d6cd" : INK,
         boxShadow: "0 30px 80px rgb(0 0 0 / .3)",
-        padding: 11,
+        padding: wide ? 2 : 11,
         boxSizing: "border-box",
         transform: `translateY(${(1 - ease(T, offset, 0.5)) * 30}px)`,
       }}
@@ -585,7 +708,7 @@ export const ScreenLayer: React.FC<{
           position: "relative",
           width: "100%",
           height: "100%",
-          borderRadius: 44,
+          borderRadius: wide ? 20 : 44,
           background: "#f6f5f1",
           overflow: "hidden",
           color: INK,
@@ -596,6 +719,7 @@ export const ScreenLayer: React.FC<{
             height: 62,
             display: "flex",
             alignItems: "center",
+            justifyContent: wide ? "center" : "flex-start",
             gap: 10,
             padding: "0 20px",
             background: "#fff",
@@ -605,19 +729,27 @@ export const ScreenLayer: React.FC<{
             boxSizing: "border-box",
           }}
         >
-          <span
-            style={{
-              width: 34,
-              height: 34,
-              borderRadius: 999,
-              background: FILL[3],
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <icons.Sparkles size={20} color={INK} strokeWidth={2.4} />
-          </span>
+          {wide ? (
+            <span style={{ position: "absolute", left: 20, display: "flex", gap: 8 }}>
+              {["#ff6b6b", "#ffd43b", "#51cf66"].map((c) => (
+                <i key={c} style={{ width: 14, height: 14, borderRadius: 999, background: c }} />
+              ))}
+            </span>
+          ) : (
+            <span
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 999,
+                background: FILL[3],
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <icons.Sparkles size={20} color={INK} strokeWidth={2.4} />
+            </span>
+          )}
           {title}
         </div>
         <div
@@ -639,7 +771,7 @@ export const ScreenLayer: React.FC<{
               bottom: 0,
               minHeight: "100%",
               boxSizing: "border-box",
-              padding: 14,
+              padding: wide ? "26px 110px" : 14,
               display: "flex",
               flexDirection: "column",
               gap: 12,
@@ -785,6 +917,48 @@ export const ScreenLayer: React.FC<{
                     >
                       {it.tag}
                     </span>
+                  ) : "head" in it ? (
+                    <div style={{ fontSize: wide ? 30 : 23, fontWeight: 900, lineHeight: 1.2 }}>
+                      {it.head}
+                    </div>
+                  ) : "line" in it ? (
+                    <div
+                      style={{
+                        fontSize: wide ? 22 : 18,
+                        fontWeight: 600,
+                        lineHeight: 1.35,
+                        color: "#4a4a46",
+                      }}
+                    >
+                      {it.line}
+                    </div>
+                  ) : "field" in it ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                      <span
+                        style={{
+                          flex: "none",
+                          width: wide ? 190 : 96,
+                          fontSize: wide ? 19 : 16,
+                          fontWeight: 700,
+                          color: "#6b6b66",
+                        }}
+                      >
+                        {it.field[0]}
+                      </span>
+                      <span
+                        style={{
+                          flex: 1,
+                          fontSize: wide ? 21 : 17,
+                          fontWeight: 800,
+                          padding: "9px 14px",
+                          borderRadius: 12,
+                          background: "#fff",
+                          border: "2px solid #dedcd5",
+                        }}
+                      >
+                        {it.field[1]}
+                      </span>
+                    </div>
                   ) : null}
                 </div>
               );
