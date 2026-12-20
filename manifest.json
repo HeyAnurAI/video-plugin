@@ -2,12 +2,12 @@
   "id": "video",
   "name": "Video",
   "what": "Generate a short video that explains the page in front: its idea, its parts and how they fit, voiced by Anur.",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "apiVersion": 7,
   "kind": "standard",
   "platforms": ["mac"],
   "panel": {
-    "name": "Video",
+    "name": "Explain this page in a video",
     "icon": "video"
   },
   "personal": true,
