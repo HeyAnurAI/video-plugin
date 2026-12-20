@@ -50,6 +50,8 @@ export type ProposeInput = {
   fix?: SceneFix;
   /** Hears what each answer took in tokens, when the agent says. */
   tokens?: (count: number) => void;
+  /** Hears who writes it once asked, and again once its answer starts coming. */
+  working?: (w: { agent: string; writing: boolean }) => void;
 };
 export type RenderJob = {
   script: Script;
@@ -92,6 +94,7 @@ export function needsFrom(ctx: PluginContext): Needs {
         timeoutMs: ASK_MS,
         ...(input.pick ? { pick: input.pick } : {}),
         ...(input.tokens ? { tokens: input.tokens } : {}),
+        ...(input.working ? { working: input.working } : {}),
       });
       if (answer === null)
         throw new Error("your agent didn't answer. Check it's connected, then try again.");
@@ -112,6 +115,8 @@ type View =
       narration: boolean;
       voiced: [number, number];
       drawn: number;
+      /** The agent writing the script, from when it was first asked. */
+      writer?: { agent: string; since: number; writing: boolean } | undefined;
     }
   /** `used`: the tokens its script took, known only for a video just made. */
   | { at: "done"; file: string; page: string; title: string; used?: number };
@@ -223,8 +228,22 @@ export function activate(
       const state = (i: number): Step["state"] =>
         i < v.step ? "done" : i === v.step ? "now" : "todo";
       const voicing = { label: "Voicing", state: state(1) };
+      // The agent at work under its step, as a chat shows it.
+      const writer = v.step === 0 ? v.writer : undefined;
       const steps: Step[] = [
-        { label: v.step > 0 ? "Script written" : "Writing the script", state: state(0) },
+        {
+          label: v.step > 0 ? "Script written" : "Writing the script",
+          state: state(0),
+          ...(writer
+            ? {
+                working: {
+                  agent: writer.agent,
+                  since: writer.since,
+                  ...(writer.writing ? { doing: "Writing…" } : {}),
+                },
+              }
+            : {}),
+        },
         ...(!v.narration
           ? []
           : v.step === 1
@@ -392,6 +411,7 @@ export function activate(
     seconds: number,
     signal: AbortSignal,
     tokens: (count: number) => void,
+    working: (w: { agent: string; writing: boolean }) => void,
   ): Promise<Script> {
     const ask = needs.propose;
     if (!ask) throw new Said("Anur can't ask your agent for a script here yet.");
@@ -405,6 +425,7 @@ export function activate(
       ...(style ? { style } : {}),
       ...(pick ? { pick } : {}),
       tokens,
+      working,
     };
     // Asking again costs as long as asking: text a little too long is cut to fit instead.
     const first = await ask(input);
@@ -460,6 +481,7 @@ export function activate(
       narration,
       voiced: [0, 0] as [number, number],
       drawn: 0,
+      writer: undefined as { agent: string; since: number; writing: boolean } | undefined,
     };
     const show = () => {
       if (mine()) {
@@ -482,9 +504,19 @@ export function activate(
       const script =
         "script" in from
           ? from.script
-          : await propose(from.page, seconds, signal, (n) => {
-              used += n;
-            });
+          : await propose(
+              from.page,
+              seconds,
+              signal,
+              (n) => {
+                used += n;
+              },
+              // Timed from the first ask, a script asked again too.
+              (w) => {
+                making.writer = { ...w, since: making.writer?.since ?? Date.now() };
+                show();
+              },
+            );
       stopped();
 
       let lengths: number[][] | undefined;
