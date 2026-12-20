@@ -261,11 +261,17 @@ export function activate(
           buttons: [
             { action: "reveal", label: "Show in Finder" },
             { action: "again", label: "Generate again" },
-            { action: "delete", label: "Delete video", icon: "trash" },
           ],
         },
         // The way back to the options, for a video of the page in front.
-        { type: "buttons", buttons: [{ action: "new", label: "New video" }] },
+        // The trash sits here, where two buttons above would be squeezed onto two lines.
+        {
+          type: "buttons",
+          buttons: [
+            { action: "new", label: "New video" },
+            { action: "delete", label: "Delete video", icon: "trash" },
+          ],
+        },
         ...list(),
       );
       ctx.panel(pieces);
