@@ -5,7 +5,7 @@
  * renderer draws the frames. Its panel (Mock - Plugin Panel on the Left,
  * frames B) is ready, making or done.
  */
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PanelPiece, PluginContext, PluginInstance, PluginPage } from "@anur/plugin-api";
 import { captions } from "./captions.ts";
@@ -120,6 +120,9 @@ type Step = Extract<PanelPiece, { type: "steps" }>["steps"][number];
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+/** How long a deleted video waits for Undo before it goes to the Trash. */
+export const UNDO_MS = 8000;
+
 export function activate(
   ctx: PluginContext,
   opts: { needs?: Partial<Needs>; base?: string } = {},
@@ -130,6 +133,8 @@ export function activate(
   let view: View = { at: "ready" };
   let notes: string[] = [];
   let made: Made[] = [];
+  /** A video deleted moments ago: off the list, put in the Trash once Undo has had its time. */
+  let deleting: { files: string[]; timer: ReturnType<typeof setTimeout> } | null = null;
   let job: AbortController | null = null;
   /** The video maker on this Mac: there, on its way (0 to 1), or why it isn't. */
   let kit: { at: "ready" } | { at: "coming"; done: number } | { at: "failed"; why: string } =
@@ -153,12 +158,29 @@ export function activate(
 
   const noteRows = (): PanelPiece[] =>
     notes.slice(0, 5).map((n) => ({ type: "text", value: cut(n, 400) }));
+  const deletedRows = (): PanelPiece[] =>
+    deleting
+      ? [
+          { type: "text", value: "Video deleted" },
+          { type: "buttons", buttons: [{ action: "undo", label: "Undo" }] },
+        ]
+      : [];
   const list = (): PanelPiece[] => {
     const rows = made
-      .filter((m) => m.file.length <= 400)
+      .filter((m) => m.file.length <= 400 && !deleting?.files.includes(m.file))
       .slice(0, 100)
       .map((m) => ({ id: m.file, label: cut(m.label, 120), detail: m.detail }));
-    return rows.length ? [{ type: "list", title: "Earlier videos", action: "open", rows }] : [];
+    return rows.length
+      ? [
+          {
+            type: "list",
+            title: "Earlier videos",
+            action: "open",
+            remove: { action: "delete", label: "Delete video" },
+            rows,
+          },
+        ]
+      : [];
   };
 
   const status = () => {
@@ -217,12 +239,14 @@ export function activate(
     if (view.at === "done") {
       pieces.push(
         ...noteRows(),
+        ...deletedRows(),
         { type: "media", kind: "video", file: view.file, label: cut(view.title, 80) },
         {
           type: "buttons",
           buttons: [
             { action: "reveal", label: "Show in Finder" },
             { action: "again", label: "Generate again" },
+            { action: "delete", label: "Delete video", icon: "trash" },
           ],
         },
         // The way back to the options, for a video of the page in front.
@@ -242,6 +266,7 @@ export function activate(
         : null;
     pieces.push(
       ...noteRows(),
+      ...deletedRows(),
       ...(page ? [] : [{ type: "text" as const, value: "Open a page to generate a video of it." }]),
       { type: "setting", key: "length" },
       { type: "setting", key: "narration", needs: "voice" },
@@ -308,6 +333,29 @@ export function activate(
     made = await madeBefore(folder);
     draw();
     await measure();
+  }
+
+  /** Puts the video deleted moments ago in the Trash, with its script and captions. */
+  async function trashDeleted() {
+    const d = deleting;
+    if (!d) return;
+    clearTimeout(d.timer);
+    deleting = null;
+    let failed = false;
+    for (const f of d.files) {
+      if (
+        !(await access(f).then(
+          () => true,
+          () => false,
+        ))
+      )
+        continue;
+      await ctx.trash(f).catch(() => {
+        failed = true;
+      });
+    }
+    if (failed) notes = ["The video couldn't be moved to the Trash."];
+    await refresh();
   }
 
   /** The agent's script, asked again once with what was wrong. */
@@ -556,6 +604,31 @@ export function activate(
         if (file && !job) await open(file);
         return undefined;
       },
+      // Off the list at once, in the Trash after a few seconds: Undo brings it back until then.
+      delete: async (file) => {
+        const mp4 = file ?? (view.at === "done" ? view.file : null);
+        if (!mp4 || job) return undefined;
+        await trashDeleted();
+        deleting = {
+          files: [mp4, beside(mp4, ".json"), beside(mp4, ".vtt")],
+          timer: setTimeout(() => void trashDeleted(), UNDO_MS),
+        };
+        if (view.at === "done" && view.file === mp4) {
+          view = { at: "ready" };
+          void measure();
+        }
+        notes = [];
+        draw();
+        return undefined;
+      },
+      undo: () => {
+        if (deleting) {
+          clearTimeout(deleting.timer);
+          deleting = null;
+          draw();
+        }
+        return Promise.resolve(undefined);
+      },
     },
     settingsChanged: () => {
       if (view.at === "ready") draw();
@@ -563,6 +636,7 @@ export function activate(
     stop: () => {
       job?.abort();
       settingUp.abort();
+      void trashDeleted();
       stopPage();
     },
   };
