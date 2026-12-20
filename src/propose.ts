@@ -89,14 +89,16 @@ ${catalogue()}`;
 
 /**
  * About how many tokens a video of `seconds` costs for a doc of `chars`
- * characters: the question (four characters a token) and the script that
- * comes back, which grows with the words spoken. A refused script asks twice.
+ * characters: the question and the script that comes back, which grows with
+ * the words spoken. Fitted to 27 real runs (2026-12-20): the question is about
+ * 2.4 characters a token, the script about 1,000 tokens plus 23 a word.
+ * A refused script asks twice.
  */
 export function estimateTokens(chars: number, seconds: number): number {
   const asked =
     scriptPrompt({ page: "", text: "", seconds }).length + Math.min(chars, MAX_DOC_CHARS);
-  const answered = 150 + wordsFor(seconds) * 20;
-  return Math.round((asked / 4 + answered) / 500) * 500;
+  const answered = 1_000 + wordsFor(seconds) * 23;
+  return Math.round((asked * 0.42 + answered) / 500) * 500;
 }
 
 /** The JSON in an agent's answer, whatever it wrote around it; null when there is none. */
