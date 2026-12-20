@@ -5,6 +5,7 @@
   "version": "0.1.1",
   "apiVersion": 5,
   "kind": "standard",
+  "platforms": ["mac"],
   "panel": {
     "name": "Video",
     "icon": "video"
