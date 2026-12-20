@@ -4,6 +4,7 @@ import {
   Audio,
   Easing,
   interpolate,
+  measureSpring,
   Sequence,
   spring,
   useCurrentFrame,
@@ -76,12 +77,18 @@ const ease = (t: number, at: number, d = 0.4) =>
         easing: Easing.out(Easing.cubic),
       });
 /** 0 to 1 from `at` with a little bounce. */
-const bounce = (t: number, at: number, fps: number) =>
-  spring({
-    frame: Math.max(0, (t - at) * fps),
-    fps,
-    config: { damping: 13, mass: 0.7, stiffness: 150 },
-  });
+const SPRING = { damping: 13, mass: 0.7, stiffness: 150 };
+/** How long that spring takes to come within half a hundredth of its rest for good, in seconds. */
+const SETTLED = measureSpring({ fps: 60, config: SPRING, threshold: 0.005 }) / 60;
+const bounce = (t: number, at: number, fps: number) => {
+  // A spring only ever nears its rest. A hair off it, text is drawn a pixel differently from
+  // one frame to the next, which shows as flicker: so once it has settled, it is at rest.
+  const since = t - at;
+  if (since >= SETTLED) return 1;
+  const v = spring({ frame: Math.max(0, since * fps), fps, config: SPRING });
+  // Its last wobble is eased away over a fifth of a second, so it arrives without a step.
+  return 1 + (v - 1) * Math.min(1, (SETTLED - since) / 0.2);
+};
 /** A font size that keeps `text` inside `room` pixels, `base` at most. */
 const fit = (text: string, base: number, room: number) =>
   Math.max(16, Math.min(base, Math.floor(room / (Math.max(1, text.length) * 0.62))));
@@ -934,6 +941,7 @@ const Stay: React.FC<{
   children: React.ReactNode;
 }> = ({ kind, beats, offset, fade, last, children }) => {
   const t = useT();
+  const frame = useCurrentFrame();
   const end = (beats[beats.length - 1]?.end ?? 0) - offset;
   const leaving = last ? 0 : ease(t, end + 0.05, 0.2);
   // Each beat's words, from this stretch's own start; none shown in the pause between beats.
@@ -950,7 +958,10 @@ const Stay: React.FC<{
         opacity: fade ? ease(t, 0, 0.3) : 1,
       }}
     >
+      {/* Made anew for every frame: a browser tab keeps how it last drew a moving thing, and each
+          tab last drew a different moment, so kept drawings show as flicker between frames. */}
       <div
+        key={frame}
         style={{
           position: "relative",
           width: 1280,
@@ -991,6 +1002,7 @@ const Beat: React.FC<{
   last: boolean;
 }> = ({ beat, scene, lead, fade, last }) => {
   const t = useT();
+  const frame = useCurrentFrame();
   const look =
     scene?.kind === "case" && scene.drawn ? "paper" : (KIND_BG[scene?.kind ?? ""] ?? "glow");
   const dark = look === "night";
@@ -1005,7 +1017,10 @@ const Beat: React.FC<{
   const leaving = last ? 0 : ease(t, beat.end - beat.start + lead + 0.05, 0.2);
   return (
     <AbsoluteFill style={{ background: BG[look], opacity: fade ? ease(t, 0, 0.3) : 1 }}>
+      {/* Made anew for every frame: a browser tab keeps how it last drew a moving thing, and each
+          tab last drew a different moment, so kept drawings show as flicker between frames. */}
       <div
+        key={frame}
         style={{
           position: "relative",
           width: 1280,

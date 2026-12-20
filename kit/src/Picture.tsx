@@ -330,7 +330,7 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
         const marks = plan.marks.filter((m) => m.on === n.id);
         const struck = marks.find((m) => m.as === "bad" && T >= m.at && T < m.at + 0.5);
         const shake = struck
-          ? Math.sin((T - struck.at) * 46) * 7 * (1 - ease(T, struck.at, 0.5))
+          ? Math.sin((T - struck.at) * 31) * 7 * (1 - ease(T, struck.at, 0.5))
           : 0;
         const badge = [...marks].reverse().find((m) => T >= m.at && T < m.until + 0.25);
         const under = [
@@ -478,7 +478,12 @@ export const PictureLayer: React.FC<{ plan: Plan; nodes: PictureNode[]; offset: 
         const y = e.p.y + (e.q.y - e.p.y) * f + e.up.y * side;
         const landed = stays && !m.many ? ease(T, m.at + m.dur, 0.15) : 0;
         const tone = m.bad ? NO : m.lost ? ASK : null;
-        const jolt = landed > 0 && landed < 1 ? Math.sin(landed * 18) * 6 : 0;
+        // A shake slow enough to read as one: a quicker one shows as a single frame out of place.
+        const since = T - (m.at + m.dur);
+        const jolt =
+          stays && !m.many && since > 0 && since < 0.45
+            ? Math.sin(since * 31) * 6 * (1 - since / 0.45)
+            : 0;
         const leaving = stays ? ease(T, m.until, 0.25) : ease(T, m.at + m.dur - 0.14, 0.14);
         if (!m.what) return null;
         return (
@@ -643,7 +648,8 @@ export const ScreenLayer: React.FC<{
             {laid.map((x, i) => {
               const it = x.it;
               if (T < x.at || "tap" in it) return null;
-              const k = pop(T, x.at);
+              // It glides in: a bounce of a pixel or so shows as one frame out of place.
+              const k = ease(T, x.at, 0.3);
               const mine = "you" in it;
               // A tap lands on the button last shown before it.
               const after = laid.slice(i + 1);
